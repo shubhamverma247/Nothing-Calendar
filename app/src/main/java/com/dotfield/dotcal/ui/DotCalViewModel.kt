@@ -10,6 +10,7 @@ import com.dotfield.dotcal.data.CalendarAccount
 import com.dotfield.dotcal.data.CalendarEvent
 import com.dotfield.dotcal.data.DotCalRepository
 import com.dotfield.dotcal.data.EventEditorData
+import com.dotfield.dotcal.data.LinkedEventKitMovePreview
 import com.dotfield.dotcal.data.EventReminder
 import com.dotfield.dotcal.data.ReminderCenterItem
 import com.dotfield.dotcal.data.RecurringEditScope
@@ -40,6 +41,7 @@ import com.dotfield.dotcal.data.trash.DeletedSnapshot
 import com.dotfield.dotcal.data.holiday.HolidayCountry
 import com.dotfield.dotcal.data.holiday.HolidayDataSource
 import com.dotfield.dotcal.data.insights.OnThisDayMemory
+import com.dotfield.dotcal.data.kits.LinkedEventKitPreview
 import com.dotfield.dotcal.data.nlp.SmartQuickAddCommand
 import com.dotfield.dotcal.data.nlp.SmartQuickAddMatcher
 import com.dotfield.dotcal.data.punchcard.PunchCardStreak
@@ -909,6 +911,34 @@ class DotCalViewModel(
             repository.deleteTemplate(id)
             _templates.value = repository.listTemplates()
         }
+    }
+
+    fun applyLinkedEventKit(preview: LinkedEventKitPreview, onDone: (Result<BulkEditUndoToken>) -> Unit) {
+        viewModelScope.launch { onDone(repository.applyLinkedEventKit(preview)) }
+    }
+
+    fun previewLinkedEventKitMove(
+        existing: CalendarEvent,
+        data: EventEditorData,
+        onDone: (LinkedEventKitMovePreview?) -> Unit,
+    ) {
+        viewModelScope.launch { onDone(repository.previewLinkedEventKitMove(existing, data)) }
+    }
+
+    fun applyLinkedEventKitMove(
+        preview: LinkedEventKitMovePreview,
+        data: EventEditorData,
+        onDone: (Result<BulkEditUndoToken>) -> Unit,
+    ) {
+        viewModelScope.launch { onDone(repository.applyLinkedEventKitMove(preview, data)) }
+    }
+
+    fun undoLinkedEventKitMove(token: BulkEditUndoToken, onDone: (Boolean) -> Unit = {}) {
+        viewModelScope.launch { onDone(repository.undoLinkedEventKitMove(token)) }
+    }
+
+    fun undoLinkedEventKit(token: BulkEditUndoToken, onDone: (Boolean) -> Unit = {}) {
+        viewModelScope.launch { onDone(repository.undoLinkedEventKit(token)) }
     }
 
     fun applyTemplateToDates(

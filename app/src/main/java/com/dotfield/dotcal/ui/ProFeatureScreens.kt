@@ -578,7 +578,19 @@ internal fun PaywallScreen(
                 fontSize = 11.sp,
                 textAlign = TextAlign.Center,
             )
-            Spacer(modifier = Modifier.height(8.dp))
+            TextButton(
+                onClick = {
+                    val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://dotcal.net/terms"))
+                    if (context !is Activity) intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    runCatching { context.startActivity(intent) }.onFailure {
+                        showDotCalToast(context, palette, context.getString(R.string.paywall_terms_unavailable))
+                    }
+                },
+                modifier = Modifier.heightIn(min = 48.dp),
+                colors = ButtonDefaults.textButtonColors(contentColor = palette.secondaryText),
+            ) {
+                Text(stringResource(R.string.paywall_terms_of_service), fontFamily = mono, fontSize = 12.sp)
+            }
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1675,6 +1687,7 @@ internal fun TemplatesScreen(
     onBack: () -> Unit,
     onUse: (EventTemplate) -> Unit,
     onDelete: (String) -> Unit,
+    onLinkedKits: () -> Unit,
 ) {
     var deleteTarget by remember { mutableStateOf<EventTemplate?>(null) }
     Column(modifier = Modifier.fillMaxSize().background(palette.background)) {
@@ -1691,6 +1704,23 @@ internal fun TemplatesScreen(
                 modifier = Modifier.align(Alignment.Center),
             )
             HorizontalDivider(color = palette.line.copy(alpha = 0.55f), thickness = 1.dp, modifier = Modifier.align(Alignment.BottomCenter))
+        }
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 22.dp, vertical = 14.dp)
+                .clip(RoundedCornerShape(20.dp))
+                .background(palette.eventCardSurface)
+                .noRippleClickable(onClick = onLinkedKits)
+                .padding(16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(stringResource(R.string.linked_kits_title), color = palette.primaryText, fontFamily = mono, fontWeight = FontWeight.SemiBold)
+                Spacer(Modifier.height(3.dp))
+                Text(stringResource(R.string.linked_kits_entry_blurb), color = palette.secondaryText, fontFamily = mono, fontSize = 12.sp)
+            }
+            Icon(Icons.Default.ChevronRight, contentDescription = null, tint = palette.secondaryText)
         }
         if (templates.isEmpty()) {
             Column(

@@ -223,6 +223,7 @@ import com.dotfield.dotcal.data.CalendarAccount
 import com.dotfield.dotcal.data.CalendarEvent
 import com.dotfield.dotcal.data.DotCalRepository
 import com.dotfield.dotcal.data.EventEditorData
+import com.dotfield.dotcal.data.LinkedEventKitMovePreview
 import com.dotfield.dotcal.data.EventReminder
 import com.dotfield.dotcal.data.BulkEditResult
 import com.dotfield.dotcal.data.ics.IcsExporter
@@ -326,6 +327,11 @@ private data class PendingIcsImport(
     val icsText: String,
     val items: List<ParsedIcsItem>,
 )
+private data class PendingLinkedKitMove(
+    val preview: LinkedEventKitMovePreview,
+    val data: EventEditorData,
+    val returnToDetail: Boolean,
+)
 private data class CalendarPeriodViewState(
     val key: LocalDate,
     val selectedDate: LocalDate,
@@ -384,6 +390,7 @@ fun DotCalApp(
     var addStartTime by remember { mutableStateOf(defaultEventStartTime()) }
     var addEditorDateOverride by remember { mutableStateOf<LocalDate?>(null) }
     var editingEvent by remember { mutableStateOf<CalendarEvent?>(null) }
+    var pendingLinkedKitMove by remember { mutableStateOf<PendingLinkedKitMove?>(null) }
     var taskDetail by remember { mutableStateOf<CalendarEvent?>(null) }
     var lastTaskDetail by remember { mutableStateOf<CalendarEvent?>(null) }
     var editingTask by remember { mutableStateOf<CalendarEvent?>(null) }
@@ -409,6 +416,7 @@ fun DotCalApp(
     var repairMyDayPreview by remember { mutableStateOf<RepairMyDayPreview?>(null) }
     var repairMyDayLoading by remember { mutableStateOf(false) }
     var showTemplates by remember { mutableStateOf(false) }
+    var showLinkedEventKits by remember { mutableStateOf(false) }
     var showFocusProfiles by remember { mutableStateOf(false) }
     var showShiftPatterns by remember { mutableStateOf(false) }
     var selectedBulkDates by remember { mutableStateOf<Set<LocalDate>>(emptySet()) }
@@ -1578,6 +1586,7 @@ fun DotCalApp(
             pendingCopyToDateEvent != null -> pendingCopyToDateEvent = null
             showBulkTemplatePicker -> showBulkTemplatePicker = false
             showTemplates -> showTemplates = false
+            showLinkedEventKits -> showLinkedEventKits = false
             showFocusProfiles -> showFocusProfiles = false
             showShiftPatterns -> showShiftPatterns = false
             showSearch -> showSearch = false
@@ -1677,7 +1686,7 @@ fun DotCalApp(
     }
     val isAppLocked = appLockState.enabled && !appUnlocked && !showOnboarding && onboardingPreferenceLoaded
     BackHandler(enabled = isAppLocked) {}
-    BackHandler(enabled = !showOnboarding && (showPaywall || pendingShareEvent != null || qrShareSession != null || pendingIcsImport != null || showQrScanner || showQuickShiftAdd || pendingCountdownLimitEvent != null || pendingCopyToDateEvent != null || showTemplates || showFocusProfiles || showShiftPatterns || showSearch || showEveningReview || showRepairMyDay || showRecentlyDeleted || showDateCalculator || showTimeInsights || showAvailability || showQuickAdd || showJumpToDatePicker || detailEvent != null || taskDetail != null || addSheet || showTaskEditor || screenTab == ScreenTab.Settings || screenTab == ScreenTab.Tasks)) {
+    BackHandler(enabled = !showOnboarding && (showPaywall || pendingShareEvent != null || qrShareSession != null || pendingIcsImport != null || showQrScanner || showQuickShiftAdd || pendingCountdownLimitEvent != null || pendingCopyToDateEvent != null || showTemplates || showLinkedEventKits || showFocusProfiles || showShiftPatterns || showSearch || showEveningReview || showRepairMyDay || showRecentlyDeleted || showDateCalculator || showTimeInsights || showAvailability || showQuickAdd || showJumpToDatePicker || detailEvent != null || taskDetail != null || addSheet || showTaskEditor || screenTab == ScreenTab.Settings || screenTab == ScreenTab.Tasks)) {
         closeTopSurface()
     }
 
@@ -3482,7 +3491,7 @@ fun DotCalApp(
                 onSave = { data, scope ->
                     val shouldReturnToDetail = detailEvent != null && editingEvent != null
                     val isNewEvent = editingEvent == null
-                    viewModel.saveEvent(editingEvent, data, scope) { savedEventId ->
+                    val finishSave: (String?) -> Unit = { savedEventId ->
                         if (isNewEvent && savedEventId != null) recordReviewAction(createdItem = true)
                         viewModel.selectDate(data.date)
                         editingEvent = null
@@ -3492,9 +3501,19 @@ fun DotCalApp(
                         templatePrefill = null
                         viewModel.clearConflictWarnings()
                         addSheet = false
-                        if (shouldReturnToDetail && savedEventId != null) {
-                            viewModel.openEventDetailById(savedEventId)
+                        if (shouldReturnToDetail && savedEventId != null) viewModel.openEventDetailById(savedEventId)
+                    }
+                    val current = editingEvent
+                    if (current != null && scope == RecurringEditScope.WholeSeries) {
+                        viewModel.previewLinkedEventKitMove(current, data) { linkedPreview ->
+                            if (linkedPreview == null) {
+                                viewModel.saveEvent(current, data, scope, finishSave)
+                            } else {
+                                pendingLinkedKitMove = PendingLinkedKitMove(linkedPreview, data, shouldReturnToDetail)
+                            }
                         }
+                    } else {
+                        viewModel.saveEvent(current, data, scope, finishSave)
                     }
                 },
                 onDelete = editingEvent?.let { eventToDelete ->
@@ -3734,6 +3753,46 @@ fun DotCalApp(
                 onBack = { showTemplates = false },
                 onUse = { template -> useTemplate(template) },
                 onDelete = { id -> viewModel.deleteTemplate(id) },
+                onLinkedKits = {
+                    showTemplates = false
+                    showLinkedEventKits = true
+                },
+            )
+        }
+        AnimatedVisibility(
+            visible = showLinkedEventKits,
+            enter = slideInHorizontally(animationSpec = tween(220, easing = FastOutSlowInEasing), initialOffsetX = { it }),
+            exit = slideOutHorizontally(animationSpec = tween(200, easing = FastOutSlowInEasing), targetOffsetX = { it }),
+            modifier = Modifier.modalOverlayModifier(palette.background),
+        ) {
+            LinkedEventKitScreen(
+                palette = palette,
+                use24HourFormat = use24HourFormat,
+                onBack = { showLinkedEventKits = false },
+                onApply = { preview ->
+                    viewModel.applyLinkedEventKit(preview) { result ->
+                        result.onSuccess { token ->
+                            showLinkedEventKits = false
+                            scope.launch {
+                                val snackbarResult = snackbarHostState.showSnackbar(
+                                    message = resources.getString(R.string.linked_kits_created),
+                                    actionLabel = undoActionLabel,
+                                )
+                                if (snackbarResult == SnackbarResult.ActionPerformed) {
+                                    viewModel.undoLinkedEventKit(token) { undone ->
+                                        showDotCalToast(
+                                            context,
+                                            palette,
+                                            if (undone) R.string.toast_change_undone else R.string.linked_kits_undo_blocked,
+                                        )
+                                    }
+                                }
+                            }
+                        }.onFailure {
+                            showDotCalToast(context, palette, R.string.linked_kits_failed)
+                        }
+                    }
+                },
             )
         }
         AnimatedVisibility(
@@ -3976,6 +4035,62 @@ fun DotCalApp(
                     viewModel.bulkDeleteEvents(selectedAgendaEventIds) { result ->
                         showBulkResult(R.plurals.events_deleted, count, result)
                     }
+                },
+            )
+        }
+        pendingLinkedKitMove?.let { request ->
+            AlertDialog(
+                onDismissRequest = { pendingLinkedKitMove = null },
+                title = { Text(stringResource(R.string.linked_kits_move_title)) },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text(stringResource(R.string.linked_kits_move_body, request.preview.changedEvents.size))
+                        request.preview.changedEvents.forEach { event ->
+                            val start = Instant.ofEpochMilli(event.startTimeMs).atZone(ZoneId.systemDefault())
+                            Text(
+                                "${event.title}\n${start.toLocalDate().format(editorDateFormatter)} · ${start.toLocalTime().format(if (use24HourFormat) timeFormatter else editorTimeFormatter)}",
+                                color = palette.secondaryText,
+                                fontFamily = mono,
+                                fontSize = 12.sp,
+                            )
+                        }
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = {
+                        pendingLinkedKitMove = null
+                        viewModel.applyLinkedEventKitMove(request.preview, request.data) { result ->
+                            result.onSuccess { token ->
+                                val anchorId = request.preview.replacementEvents.single { it.isTask == 0 }.id
+                                viewModel.selectDate(request.data.date)
+                                editingEvent = null
+                                addEditorDateOverride = null
+                                quickAddPrefill = null
+                                duplicateDraftPrefill = null
+                                templatePrefill = null
+                                viewModel.clearConflictWarnings()
+                                addSheet = false
+                                if (request.returnToDetail) viewModel.openEventDetailById(anchorId)
+                                scope.launch {
+                                    val snackbarResult = snackbarHostState.showSnackbar(
+                                        message = resources.getString(R.string.linked_kits_moved),
+                                        actionLabel = undoActionLabel,
+                                    )
+                                    if (snackbarResult == SnackbarResult.ActionPerformed) {
+                                        viewModel.undoLinkedEventKitMove(token) { undone ->
+                                            showDotCalToast(
+                                                context, palette,
+                                                if (undone) R.string.toast_change_undone else R.string.linked_kits_undo_blocked,
+                                            )
+                                        }
+                                    }
+                                }
+                            }.onFailure { showDotCalToast(context, palette, R.string.linked_kits_failed) }
+                        }
+                    }) { Text(stringResource(R.string.linked_kits_move_confirm)) }
+                },
+                dismissButton = {
+                    TextButton(onClick = { pendingLinkedKitMove = null }) { Text(stringResource(R.string.action_cancel)) }
                 },
             )
         }

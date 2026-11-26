@@ -424,7 +424,7 @@ class CalendarProviderDataSource(private val context: Context) {
     }
 
     private fun Cursor.providerSyncVersion(reminderMinutes: List<Int>, meetingMetadataJson: String?): Int {
-        var hash = 17
+        var hash = 31 * 17 + PROVIDER_MAPPING_VERSION
         EVENT_HASH_COLUMNS.forEach { index ->
             hash = 31 * hash + getStringOrNull(index).orEmpty().hashCode()
         }
@@ -523,6 +523,7 @@ class CalendarProviderDataSource(private val context: Context) {
         private const val MIN_EVENT_DURATION_MS = 60 * 1000L
         private const val PROVIDER_SORT_OFFSET = 100
         private const val PROVIDER_QUERY_CHUNK_SIZE = 500
+        private const val PROVIDER_MAPPING_VERSION = 2
 
         private val CALENDAR_PROJECTION = arrayOf(
             CalendarContract.Calendars._ID,
@@ -755,6 +756,9 @@ internal fun providerEventOverlapsRange(
 
 internal fun providerDurationMillis(duration: String?): Long? {
     val value = duration?.trim()?.uppercase().takeUnless { it.isNullOrBlank() } ?: return null
+    ANDROID_SECONDS_DURATION_PATTERN.matchEntire(value)?.groupValues?.get(1)?.toLongOrNull()?.let { seconds ->
+        return seconds.takeIf { it > 0L && it <= Long.MAX_VALUE / 1_000L }?.times(1_000L)
+    }
     val match = PROVIDER_DURATION_PATTERN.matchEntire(value) ?: return null
     val weeks = match.groupValues[1].toLongOrNull() ?: 0L
     val days = match.groupValues[2].toLongOrNull() ?: 0L
@@ -770,6 +774,7 @@ internal fun providerDurationMillis(duration: String?): Long? {
 }
 
 private const val DEFAULT_PROVIDER_EVENT_DURATION_MS = 60 * 60 * 1000L
+private val ANDROID_SECONDS_DURATION_PATTERN = Regex("""P(\d+)S""")
 
 private val PROVIDER_DURATION_PATTERN =
     Regex("""P(?:(\d+)W)?(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?)?""")

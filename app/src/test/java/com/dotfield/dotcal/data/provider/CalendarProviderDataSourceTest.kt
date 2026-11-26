@@ -48,6 +48,11 @@ class CalendarProviderDataSourceTest {
     }
 
     @Test
+    fun providerDurationMillisParsesAndroidSecondsDuration() {
+        assertEquals(30L * 60L * 1000L, providerDurationMillis("P1800S"))
+    }
+
+    @Test
     fun providerDurationMillisRejectsInvalidOrEmptyDuration() {
         assertNull(providerDurationMillis(null))
         assertNull(providerDurationMillis(""))

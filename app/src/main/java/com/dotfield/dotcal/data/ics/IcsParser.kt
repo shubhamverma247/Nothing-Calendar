@@ -1,5 +1,6 @@
 package com.dotfield.dotcal.data.ics
 
+import com.dotfield.dotcal.data.provider.providerDurationMillis
 import com.dotfield.dotcal.data.recurrence.RecurrenceRule
 import java.time.Instant
 import java.time.LocalDate
@@ -109,6 +110,7 @@ object IcsParser {
 
         var startMs: Long? = null
         var endMs: Long? = null
+        var durationMs: Long? = null
         var dueMs: Long? = null
         var isAllDay = false
         var zoneId = ZoneId.systemDefault()
@@ -134,6 +136,7 @@ object IcsParser {
                     }
                 }
                 "DTEND" -> parseDateOrDateTime(value, params)?.let { endMs = it.epochMs }
+                "DURATION" -> durationMs = providerDurationMillis(value)
                 "DUE" -> {
                     val parsed = parseDateOrDateTime(value, params)
                     if (parsed != null) {
@@ -163,6 +166,7 @@ object IcsParser {
             resolvedStart = s
             resolvedEnd = when {
                 endMs != null && endMs > s -> endMs
+                durationMs != null && durationMs > 0L && s <= Long.MAX_VALUE - durationMs -> s + durationMs
                 isAllDay -> plusDaysMs(s, zoneId, 1)
                 else -> s + 60 * 60_000L // default 1h
             }

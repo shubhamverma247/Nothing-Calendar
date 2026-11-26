@@ -379,6 +379,16 @@ interface CalendarDao : ReminderCenterStore {
     @Query("DELETE FROM calendar_events WHERE id IN (:eventIds)")
     suspend fun deleteEvents(eventIds: List<String>)
 
+    @Transaction
+    suspend fun deleteEventsIfCurrent(expectedEvents: List<CalendarEvent>): Boolean {
+        if (expectedEvents.isEmpty()) return false
+        expectedEvents.forEach { expected ->
+            if (getEvent(expected.id) != expected) return false
+        }
+        deleteEvents(expectedEvents.map(CalendarEvent::id))
+        return true
+    }
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertReminders(reminders: List<EventReminder>)
 

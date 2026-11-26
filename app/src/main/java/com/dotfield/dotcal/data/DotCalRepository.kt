@@ -32,6 +32,11 @@ import com.dotfield.dotcal.data.punchcard.PunchCardStreak
 import com.dotfield.dotcal.data.insights.OnThisDayCandidate
 import com.dotfield.dotcal.data.insights.OnThisDayFinder
 import com.dotfield.dotcal.data.insights.OnThisDayMemory
+import com.dotfield.dotcal.data.kits.LinkedEventKitPreview
+import com.dotfield.dotcal.data.kits.LinkedEventKitInstance
+import com.dotfield.dotcal.data.kits.LinkedEventKitPlanner
+import com.dotfield.dotcal.data.kits.LinkedKitItemDraft
+import com.dotfield.dotcal.data.kits.LinkedKitRole
 import com.dotfield.dotcal.data.provider.providerCalendarId
 import com.dotfield.dotcal.data.provider.providerReminderAlarmRequestCode
 import com.dotfield.dotcal.data.provider.ContactsProviderDataSource.Companion.BIRTHDAY_BASE_YEAR
@@ -169,6 +174,7 @@ data class BulkEditUndoToken(
     val previousShiftGenerations: List<ShiftGenerationRecord> = emptyList(),
     val replacementShiftGenerationIds: List<String> = emptyList(),
     val previousShiftMetadata: Map<String, String?> = emptyMap(),
+    val previousFileAttachments: Map<String, List<EventFileAttachment>> = emptyMap(),
 )
 
 data class BulkEditResult(
@@ -176,6 +182,21 @@ data class BulkEditResult(
     val skippedCount: Int = 0,
     val undoToken: BulkEditUndoToken,
 )
+
+data class LinkedEventKitMovePreview(
+    val expectedEvents: List<CalendarEvent>,
+    val expectedReminders: List<EventReminder>,
+    val replacementEvents: List<CalendarEvent>,
+    val replacementReminders: List<EventReminder>,
+    val previousGhost: Boolean,
+    val previousFileAttachments: List<EventFileAttachment>,
+) {
+    val changedEvents: List<CalendarEvent> get() = replacementEvents.filter { replacement ->
+        expectedEvents.firstOrNull { it.id == replacement.id }?.let {
+            it.startTimeMs != replacement.startTimeMs || it.endTimeMs != replacement.endTimeMs
+        } == true
+    }
+}
 
 internal fun CalendarEvent.toPlanningBusyPeriod(
     planningZoneId: ZoneId,
@@ -1249,6 +1270,9 @@ class DotCalRepository(
             dao.insertReminders(listOf(reminder))
             reminderScheduler.scheduleReminder(reminder, event)
         }
+        if (existing != null && (event.source != "LOCAL" || event.isAllDay == 1 || !event.rrule.isNullOrBlank())) {
+            unlinkLinkedEventKit(existing.baseEventId())
+        }
         updateWidgets()
         return event
     }
@@ -1298,6 +1322,7 @@ class DotCalRepository(
         }
         dao.deleteRemindersForEvent(eventId)
         dao.deleteEvent(eventId)
+        unlinkLinkedEventKit(eventId)
         sideStore.remove(SHIFT_EVENT_METADATA_NAMESPACE, eventId)
         updateWidgets()
     }
@@ -2060,6 +2085,186 @@ class DotCalRepository(
     /** Permanently delete a template. */
     suspend fun deleteTemplate(id: String) = withContext(Dispatchers.IO) {
         eventTemplateStore.remove(id)
+    }
+
+    suspend fun applyLinkedEventKit(preview: LinkedEventKitPreview): Result<BulkEditUndoToken> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                check(readIsPro()) { "PRO REQUIRED" }
+                check(preview.items.size == 3) { "KIT MUST CONTAIN THREE ITEMS" }
+                check(preview.items.map { it.id }.toSet().size == preview.items.size) { "KIT IDS MUST BE UNIQUE" }
+                check(preview.items.count { it.role == LinkedKitRole.Anchor && !it.isTask } == 1) { "KIT REQUIRES ONE ANCHOR" }
+                check(preview.items.count { it.role != LinkedKitRole.Anchor && it.isTask } == 2) { "KIT REQUIRES TWO TASKS" }
+                check(preview.items.all { it.title.isNotBlank() && it.endTimeMs > it.startTimeMs }) { "INVALID KIT ITEM" }
+                ensureLocalAccount()
+                check(preview.items.all { dao.getEvent(it.id) == null }) { "KIT ITEM ALREADY EXISTS" }
+                val now = System.currentTimeMillis()
+                val zoneId = ZoneId.systemDefault().id
+                val events = preview.items.map { item ->
+                    CalendarEvent(
+                        id = item.id,
+                        accountId = LOCAL_ACCOUNT_ID,
+                        title = item.title.trim(),
+                        startTimeMs = item.startTimeMs,
+                        endTimeMs = item.endTimeMs,
+                        timeZone = zoneId,
+                        isAllDay = 0,
+                        colorHex = null,
+                        rrule = null,
+                        source = "LOCAL",
+                        googleEventId = null,
+                        googleCalendarId = null,
+                        isTask = if (item.isTask) 1 else 0,
+                        completedAtMs = null,
+                        voiceNotePath = null,
+                        createdAtMs = now,
+                        updatedAtMs = now,
+                    )
+                }
+                dao.upsertEvents(events)
+                val instance = LinkedEventKitInstance(
+                    templateId = preview.templateId,
+                    anchorId = preview.items.single { it.role == LinkedKitRole.Anchor }.id,
+                    preparationId = preview.items.single { it.role == LinkedKitRole.Preparation }.id,
+                    followUpId = preview.items.single { it.role == LinkedKitRole.FollowUp }.id,
+                )
+                try {
+                    instance.eventIds.forEach { sideStore.write(LinkedEventKitInstance.Namespace, it, instance.encode()) }
+                } catch (error: Throwable) {
+                    instance.eventIds.forEach { runCatching { sideStore.remove(LinkedEventKitInstance.Namespace, it) } }
+                    dao.deleteEventsIfCurrent(events)
+                    throw error
+                }
+                updateWidgets()
+                BulkEditUndoToken(appliedEvents = events, insertedEventIds = events.map(CalendarEvent::id))
+            }
+        }
+
+    suspend fun undoLinkedEventKit(token: BulkEditUndoToken): Boolean = withContext(Dispatchers.IO) {
+        if (token.appliedEvents.isEmpty()) return@withContext false
+        val deleted = dao.deleteEventsIfCurrent(token.appliedEvents)
+        if (deleted) {
+            unlinkLinkedEventKit(token.appliedEvents.first().id)
+            updateWidgets()
+        }
+        deleted
+    }
+
+    suspend fun previewLinkedEventKitMove(existing: CalendarEvent, data: EventEditorData): LinkedEventKitMovePreview? =
+        withContext(Dispatchers.IO) {
+            val instance = sideStore.read(LinkedEventKitInstance.Namespace, existing.baseEventId())
+                ?.let(LinkedEventKitInstance::parse) ?: return@withContext null
+            if (instance.anchorId != existing.baseEventId()) return@withContext null
+            if (data.isAllDay || !data.rrule.isNullOrBlank() || (data.accountId != null && data.accountId != LOCAL_ACCOUNT_ID)) {
+                return@withContext null
+            }
+            val current = instance.eventIds.map { id ->
+                dao.getEvent(id) ?: run {
+                    unlinkLinkedEventKit(instance.anchorId)
+                    return@withContext null
+                }
+            }
+            if (current.any { it.source != "LOCAL" || !it.rrule.isNullOrBlank() }) {
+                unlinkLinkedEventKit(instance.anchorId)
+                return@withContext null
+            }
+            val anchor = current.single { it.id == instance.anchorId }
+            val zoneId = runCatching { ZoneId.of(anchor.timeZone) }.getOrDefault(ZoneId.systemDefault())
+            val newStart = data.date.atTime(data.startTime).atZone(zoneId).toInstant().toEpochMilli()
+            val newEnd = data.endDate.atTime(data.endTime).atZone(zoneId).toInstant().toEpochMilli()
+            require(newEnd > newStart) { "END MUST BE AFTER START" }
+            if (newStart == anchor.startTimeMs && newEnd == anchor.endTimeMs) return@withContext null
+            val source = LinkedEventKitPreview(
+                templateId = instance.templateId,
+                templateName = instance.templateId,
+                anchorStartMs = anchor.startTimeMs,
+                items = current.map { event ->
+                    LinkedKitItemDraft(
+                        id = event.id,
+                        role = when (event.id) {
+                            instance.anchorId -> LinkedKitRole.Anchor
+                            instance.preparationId -> LinkedKitRole.Preparation
+                            else -> LinkedKitRole.FollowUp
+                        },
+                        title = event.title,
+                        startTimeMs = event.startTimeMs,
+                        endTimeMs = event.endTimeMs,
+                        isTask = event.isTask == 1,
+                    )
+                },
+            )
+            val moved = LinkedEventKitPlanner.reschedule(source, newStart, zoneId) ?: return@withContext null
+            val movedById = moved.items.associateBy(LinkedKitItemDraft::id)
+            val now = System.currentTimeMillis()
+            val replacements = current.map { event ->
+                val item = movedById.getValue(event.id)
+                if (event.id == instance.anchorId) {
+                    event.copy(
+                        title = data.title.trim(), description = data.description.trim(), location = data.location.trim(),
+                        startTimeMs = newStart, endTimeMs = newEnd, colorHex = data.colorHex,
+                        imageUris = data.imageUris, voiceNotePath = data.voiceNotePath, updatedAtMs = now,
+                    )
+                } else event.copy(startTimeMs = item.startTimeMs, endTimeMs = item.endTimeMs, updatedAtMs = now)
+            }
+            val expectedReminders = current.flatMap { dao.getRemindersForEvent(it.id) }
+            val replacementById = replacements.associateBy(CalendarEvent::id)
+            val anchorMinutes = data.reminderMinutesList?.distinct()?.sorted()
+                ?: data.reminderMinutes?.let(::listOf) ?: emptyList()
+            val replacementReminders = expectedReminders.filter { it.eventId != instance.anchorId }.map { reminder ->
+                reminder.copy(triggerAtMs = replacementById.getValue(reminder.eventId).startTimeMs - reminder.minutesBefore * 60_000L)
+            } + anchorMinutes.map { minutes ->
+                EventReminder(
+                    eventId = instance.anchorId, minutesBefore = minutes,
+                    triggerAtMs = newStart - minutes * 60_000L,
+                    alarmRequestCode = providerReminderAlarmRequestCode(instance.anchorId, minutes),
+                )
+            }
+            LinkedEventKitMovePreview(
+                current, expectedReminders, replacements, replacementReminders,
+                previousGhost = sideStore.read(GHOST_FLAGS_NAMESPACE, instance.anchorId) == "1",
+                previousFileAttachments = readEventFileAttachments(instance.anchorId),
+            )
+        }
+
+    suspend fun applyLinkedEventKitMove(
+        preview: LinkedEventKitMovePreview,
+        data: EventEditorData,
+    ): Result<BulkEditUndoToken> = withContext(Dispatchers.IO) {
+        runCatching {
+            check(readIsPro()) { "PRO REQUIRED" }
+            check(dao.replaceEventsAndRemindersIfCurrent(
+                preview.expectedEvents, preview.expectedReminders,
+                preview.replacementEvents, preview.replacementReminders,
+            )) { "LINKED KIT CHANGED" }
+            preview.expectedReminders.forEach { reminderScheduler.cancelReminder(it.alarmRequestCode) }
+            val actualReminders = preview.replacementEvents.flatMap { dao.getRemindersForEvent(it.id) }
+            actualReminders.filter { it.triggerAtMs > System.currentTimeMillis() && it.isDelivered == 0 }.forEach { reminder ->
+                preview.replacementEvents.firstOrNull { it.id == reminder.eventId }?.let { reminderScheduler.scheduleReminder(reminder, it) }
+            }
+            val anchor = preview.replacementEvents.single { it.isTask == 0 }
+            writeGhostFlag(anchor.id, data.isGhost)
+            replaceEventFileAttachments(anchor.id, data.fileAttachments, previousEventId = anchor.id)
+            updateWidgets()
+            BulkEditUndoToken(
+                previousEvents = preview.expectedEvents, previousReminders = preview.expectedReminders,
+                appliedEvents = preview.replacementEvents, appliedReminders = actualReminders,
+                previousGhostFlags = mapOf(anchor.id to preview.previousGhost),
+                previousFileAttachments = mapOf(anchor.id to preview.previousFileAttachments),
+            )
+        }
+    }
+
+    suspend fun undoLinkedEventKitMove(token: BulkEditUndoToken): Boolean = withContext(Dispatchers.IO) {
+        if (!undoRepairMyDay(token)) return@withContext false
+        token.previousGhostFlags.forEach { (eventId, ghosted) -> writeGhostFlag(eventId, ghosted) }
+        token.previousFileAttachments.forEach { (eventId, attachments) -> replaceEventFileAttachments(eventId, attachments) }
+        updateWidgets()
+        true
+    }
+
+    private suspend fun unlinkLinkedEventKit(eventId: String) {
+        val instance = sideStore.read(LinkedEventKitInstance.Namespace, eventId)?.let(LinkedEventKitInstance::parse) ?: return
+        instance.eventIds.forEach { sideStore.remove(LinkedEventKitInstance.Namespace, it) }
     }
 
     suspend fun applyTemplateToDates(
