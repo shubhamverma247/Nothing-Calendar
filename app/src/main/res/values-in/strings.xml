@@ -1026,6 +1026,8 @@
 <string name="widget_display_allday">Tampilkan acara sepanjang hari</string>
 <string name="widget_display_tasks">Tampilkan tugas</string>
 <string name="widget_display_completed">Tampilkan tugas selesai</string>
+<string name="widget_complete_task">Selesaikan tugas</string>
+<string name="widget_mark_task_incomplete">Tandai tugas belum selesai</string>
 <string name="widget_display_today_highlight">Sorot hari ini</string>
 <string name="widget_display_week_numbers">Tampilkan nomor minggu</string>
 <string name="widget_density_low">Rendah</string>
@@ -1267,6 +1269,13 @@
     <string name="shift_pattern_delete_message">Pilih apakah shift yang dibuat tetap ada di kalender. Menghapusnya memerlukan pilihan tegas di bawah.</string>
     <string name="shift_pattern_delete_keep_events">Hapus pola saja</string>
     <string name="shift_pattern_delete_with_events">Hapus pola dan shift</string>
+    <string name="shift_cancel_shifts">Batalkan shift yang dibuat</string>
+    <string name="shift_cancel_description">Pilih rentang tanggal. DotCal hanya akan menghapus shift tanpa perubahan yang dibuat oleh pola ini dan mempertahankan acara yang diedit atau dilindungi.</string>
+    <string name="shift_cancel_from">Batalkan mulai</string>
+    <string name="shift_cancel_through">Batalkan hingga</string>
+    <string name="shift_cancel_preview_title">Tinjau pembatalan shift</string>
+    <string name="shift_cancel_confirm">Batalkan shift</string>
+    <string name="shift_cancel_summary">%1$d shift dibatalkan · %2$d dipertahankan</string>
     <string name="shift_edit_pattern_title">Edit pola</string>
     <string name="shift_pattern_presets">PRESET</string>
     <string name="shift_preset_rotating_days_nights">Rotasi siang/malam</string>

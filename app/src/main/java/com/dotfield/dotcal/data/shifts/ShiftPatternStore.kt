@@ -6,6 +6,9 @@ import com.dotfield.dotcal.data.BulkEditUndoToken
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.nio.file.AtomicMoveNotSupportedException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import java.time.LocalDate
 import java.time.temporal.ChronoUnit
 import java.util.UUID
@@ -202,39 +205,83 @@ class ShiftPatternStore internal constructor(private val rootDir: File) {
         runCatching { fileFor(patternDir, id).delete() }
     }
 
-    fun saveGeneration(record: ShiftGenerationRecord): Boolean =
+    fun saveGeneration(record: ShiftGenerationRecord): Boolean = synchronized(generationLock) {
+        saveGenerationLocked(record)
+    }
+
+    private fun saveGenerationLocked(record: ShiftGenerationRecord): Boolean =
         runCatching {
             if (!generationDir.exists()) generationDir.mkdirs()
-            fileFor(generationDir, record.id).writeText(encodeGeneration(record).toString())
+            writeAtomically(fileFor(generationDir, record.id), encodeGeneration(record).toString())
             true
         }.getOrDefault(false)
 
-    fun listGenerations(): List<ShiftGenerationRecord> =
+    fun listGenerations(): List<ShiftGenerationRecord> = synchronized(generationLock) {
+        listGenerationsLocked()
+    }
+
+    private fun listGenerationsLocked(): List<ShiftGenerationRecord> =
         listJson(generationDir, ::decodeGeneration).sortedByDescending { it.generatedAtMs }
 
-    fun removeGeneration(id: String): Boolean =
+    fun removeGeneration(id: String): Boolean = synchronized(generationLock) {
+        removeGenerationLocked(id)
+    }
+
+    private fun removeGenerationLocked(id: String): Boolean =
         runCatching { !fileFor(generationDir, id).exists() || fileFor(generationDir, id).delete() }
             .getOrDefault(false)
 
-    fun removeGenerationsForPattern(patternId: String) {
-        listGenerations().filter { it.patternId == patternId }.forEach { removeGeneration(it.id) }
+    fun removeGenerationsForPattern(patternId: String) = synchronized(generationLock) {
+        listGenerationsLocked()
+            .filter { it.patternId == patternId }
+            .forEach { removeGenerationLocked(it.id) }
     }
 
-    fun markEventCancelled(eventId: String, date: LocalDate?): Boolean {
-        var changed = false
+    fun markEventCancelled(eventId: String, date: LocalDate?): Boolean =
+        markEventsCancelled(mapOf(eventId to date))
+
+    fun markEventsCancelled(events: Map<String, LocalDate?>): Boolean = synchronized(generationLock) {
+        if (events.isEmpty()) return false
+        val matchedEventIds = mutableSetOf<String>()
         var persisted = true
-        listGenerations().forEach { record ->
-            if (record.events.none { it.eventId == eventId }) return@forEach
-            changed = true
-            persisted = saveGeneration(
+        listGenerationsLocked().forEach { record ->
+            val recordEventIds = record.events.mapNotNullTo(mutableSetOf()) { event ->
+                event.eventId.takeIf(events::containsKey)
+            }
+            if (recordEventIds.isEmpty()) return@forEach
+            matchedEventIds += recordEventIds
+            persisted = saveGenerationLocked(
                 record.copy(
                     events = record.events.map { event ->
-                        if (event.eventId == eventId) event.copy(date = event.date ?: date, cancelled = true) else event
+                        if (event.eventId in recordEventIds) {
+                            event.copy(date = event.date ?: events[event.eventId], cancelled = true)
+                        } else {
+                            event
+                        }
                     },
                 ),
             ) && persisted
         }
-        return changed && persisted
+        return matchedEventIds == events.keys && persisted
+    }
+
+    private fun writeAtomically(target: File, content: String) {
+        val temporary = File.createTempFile(target.nameWithoutExtension, ".tmp", target.parentFile)
+        try {
+            temporary.writeText(content)
+            try {
+                Files.move(
+                    temporary.toPath(),
+                    target.toPath(),
+                    StandardCopyOption.ATOMIC_MOVE,
+                    StandardCopyOption.REPLACE_EXISTING,
+                )
+            } catch (_: AtomicMoveNotSupportedException) {
+                Files.move(temporary.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING)
+            }
+        } finally {
+            temporary.delete()
+        }
     }
 
     private fun <T> listJson(dir: File, decode: (String) -> T): List<T> {
@@ -368,6 +415,7 @@ class ShiftPatternStore internal constructor(private val rootDir: File) {
     private fun safeName(id: String): String = id.replace(Regex("[^A-Za-z0-9_.-]"), "_")
 
     companion object {
+        private val generationLock = Any()
         private const val TYPE_DIR = "shift_types"
         private const val PATTERN_DIR = "shift_patterns"
         private const val GENERATION_DIR = "shift_generations"

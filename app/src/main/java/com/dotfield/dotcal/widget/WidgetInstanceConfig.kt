@@ -114,6 +114,7 @@ data class WidgetInstanceConfig(
 ) {
     fun encode(): String {
         return buildList {
+            add("schemaVersion" to CURRENT_SCHEMA_VERSION.toString())
             add("category" to category.name)
             add("viewType" to viewType.name)
             add("timeRange" to timeRange.name)
@@ -137,10 +138,18 @@ data class WidgetInstanceConfig(
                         if (parts.size != 2) null else parts[0].urlDecode() to parts[1].urlDecode()
                     }
                     .toMap()
+                val category = values.enumOrDefault("category", fallback.category)
+                val content = values.decodeContent(fallback.content).let { decoded ->
+                    if (category == WidgetCategory.Tasks && values["schemaVersion"] == null) {
+                        decoded.copy(showTasks = true, showCompletedTasks = true)
+                    } else {
+                        decoded
+                    }
+                }
                 WidgetInstanceConfig(
-                    category = values.enumOrDefault("category", fallback.category),
+                    category = category,
                     viewType = values.enumOrDefault("viewType", fallback.viewType),
-                    content = values.decodeContent(fallback.content),
+                    content = content,
                     calendarFilter = WidgetCalendarFilter(values["calendar.accountId"]?.takeIf(String::isNotBlank) ?: fallback.calendarFilter.accountId),
                     timeRange = values.enumOrDefault("timeRange", fallback.timeRange),
                     layoutMode = values.enumOrDefault("layoutMode", fallback.layoutMode),
@@ -150,6 +159,8 @@ data class WidgetInstanceConfig(
                 )
             }.getOrDefault(fallback)
         }
+
+        private const val CURRENT_SCHEMA_VERSION = 2
 
         fun legacyDefault(kind: LegacyWidgetKind, accountId: String? = null): WidgetInstanceConfig {
             val filter = WidgetCalendarFilter(accountId)

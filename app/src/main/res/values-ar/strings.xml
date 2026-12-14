@@ -1166,6 +1166,8 @@
 <string name="widget_display_allday">إظهار أحداث اليوم الكامل</string>
 <string name="widget_display_tasks">إظهار المهام</string>
 <string name="widget_display_completed">إظهار المهام المكتملة</string>
+<string name="widget_complete_task">إكمال المهمة</string>
+<string name="widget_mark_task_incomplete">وضع علامة على المهمة كغير مكتملة</string>
 <string name="widget_display_today_highlight">تمييز اليوم</string>
 <string name="widget_display_week_numbers">إظهار أرقام الأسابيع</string>
 <string name="widget_density_low">منخفضة</string>
@@ -1407,6 +1409,13 @@
     <string name="shift_pattern_delete_message">اختر ما إذا كانت الورديات المنشأة ستبقى في التقويم. تتطلب إزالتها اختيار الخيار الصريح أدناه.</string>
     <string name="shift_pattern_delete_keep_events">حذف النمط فقط</string>
     <string name="shift_pattern_delete_with_events">حذف النمط والورديات</string>
+    <string name="shift_cancel_shifts">إلغاء الورديات المنشأة</string>
+    <string name="shift_cancel_description">اختر نطاقًا زمنيًا. سيزيل DotCal فقط الورديات غير المعدلة التي أنشأها هذا النمط، وسيحتفظ بالأحداث المعدلة أو المحمية.</string>
+    <string name="shift_cancel_from">الإلغاء من</string>
+    <string name="shift_cancel_through">الإلغاء حتى</string>
+    <string name="shift_cancel_preview_title">مراجعة إلغاء الورديات</string>
+    <string name="shift_cancel_confirm">إلغاء الورديات</string>
+    <string name="shift_cancel_summary">تم إلغاء %1$d ورديات · تم الاحتفاظ بـ %2$d</string>
     <string name="shift_edit_pattern_title">تعديل النمط</string>
     <string name="shift_pattern_presets">إعدادات مسبقة</string>
     <string name="shift_preset_rotating_days_nights">تناوب نهاري/ليلي</string>

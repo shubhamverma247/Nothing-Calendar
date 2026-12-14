@@ -440,6 +440,7 @@ internal fun PaywallScreen(
         price != null -> stringResource(R.string.paywall_unlock_pro_price, price)
         else -> stringResource(R.string.paywall_unlock_pro)
     }
+    val termsUnavailableMessage = stringResource(R.string.paywall_terms_unavailable)
     val launchPurchase = {
         val activity = context.findActivity()
         if (activity != null) {
@@ -583,7 +584,7 @@ internal fun PaywallScreen(
                     val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://dotcal.net/terms"))
                     if (context !is Activity) intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                     runCatching { context.startActivity(intent) }.onFailure {
-                        showDotCalToast(context, palette, context.getString(R.string.paywall_terms_unavailable))
+                        showDotCalToast(context, palette, termsUnavailableMessage)
                     }
                 },
                 modifier = Modifier.heightIn(min = 48.dp),
@@ -2419,6 +2420,8 @@ internal fun ShiftPatternsScreen(
     onDeletePattern: (String, Boolean) -> Unit,
     onPreviewGenerate: (String, LocalDate, LocalDate, String?, (ShiftGenerationPreview) -> Unit) -> Unit,
     onGenerate: (ShiftGenerationPreview) -> Unit,
+    onPreviewCancel: (String, LocalDate, LocalDate, (ShiftGenerationPreview) -> Unit) -> Unit,
+    onCancelShifts: (ShiftGenerationPreview) -> Unit,
     onSharePlan: (ShiftPattern, LocalDate, LocalDate, ShiftPlanShareFormat) -> Unit,
 ) {
     var showTypeEditor by remember { mutableStateOf(false) }
@@ -2426,6 +2429,7 @@ internal fun ShiftPatternsScreen(
     var editingType by remember { mutableStateOf<ShiftType?>(null) }
     var editingPattern by remember { mutableStateOf<ShiftPattern?>(null) }
     var generatingPattern by remember { mutableStateOf<ShiftPattern?>(null) }
+    var cancellingPattern by remember { mutableStateOf<ShiftPattern?>(null) }
     var sharingPattern by remember { mutableStateOf<ShiftPattern?>(null) }
     var archivePattern by remember { mutableStateOf<ShiftPattern?>(null) }
     var deletePattern by remember { mutableStateOf<ShiftPattern?>(null) }
@@ -2490,6 +2494,7 @@ internal fun ShiftPatternsScreen(
                     shiftTypes = shiftTypes,
                     palette = palette,
                     onGenerate = { generatingPattern = pattern },
+                    onCancelShifts = { cancellingPattern = pattern },
                     onShare = { sharingPattern = pattern },
                     onEdit = { editingPattern = pattern },
                     onDuplicate = { onSavePattern(duplicateShiftPattern(pattern, copyName)) },
@@ -2509,6 +2514,7 @@ internal fun ShiftPatternsScreen(
                         shiftTypes = shiftTypes,
                         palette = palette,
                         onGenerate = {},
+                        onCancelShifts = { cancellingPattern = pattern },
                         onShare = { sharingPattern = pattern },
                         onEdit = { editingPattern = pattern },
                         onDuplicate = { onSavePattern(duplicateShiftPattern(pattern, copyName)) },
@@ -2581,6 +2587,18 @@ internal fun ShiftPatternsScreen(
             onGenerate = { preview ->
                 onGenerate(preview)
                 generatingPattern = null
+            },
+        )
+    }
+    cancellingPattern?.let { pattern ->
+        ShiftCancellationDialog(
+            pattern = pattern,
+            palette = palette,
+            onDismiss = { cancellingPattern = null },
+            onPreview = { start, end, onReady -> onPreviewCancel(pattern.id, start, end, onReady) },
+            onApply = { preview ->
+                onCancelShifts(preview)
+                cancellingPattern = null
             },
         )
     }
@@ -3107,6 +3125,7 @@ private fun ShiftPatternCard(
     shiftTypes: List<ShiftType>,
     palette: DotCalPalette,
     onGenerate: () -> Unit,
+    onCancelShifts: () -> Unit,
     onShare: () -> Unit,
     onEdit: () -> Unit,
     onDuplicate: () -> Unit,
@@ -3148,6 +3167,7 @@ private fun ShiftPatternCard(
                 DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }, containerColor = palette.dialogSurface) {
                     DropdownMenuItem(text = { Text(stringResource(R.string.action_edit), color = palette.primaryText, fontFamily = mono) }, onClick = { menuExpanded = false; onEdit() })
                     DropdownMenuItem(text = { Text(stringResource(R.string.shift_pattern_duplicate), color = palette.primaryText, fontFamily = mono) }, onClick = { menuExpanded = false; onDuplicate() })
+                    DropdownMenuItem(text = { Text(stringResource(R.string.shift_cancel_shifts), color = palette.primaryText, fontFamily = mono) }, onClick = { menuExpanded = false; onCancelShifts() })
                     DropdownMenuItem(text = { Text(stringResource(if (archived) R.string.shift_pattern_restore else R.string.shift_pattern_archive), color = palette.primaryText, fontFamily = mono) }, onClick = { menuExpanded = false; onArchive() })
                     DropdownMenuItem(text = { Text(stringResource(R.string.action_delete), color = palette.accent, fontFamily = mono) }, onClick = { menuExpanded = false; onDelete() })
                 }
@@ -3725,6 +3745,100 @@ private fun ShiftGenerateDialog(
             onSelected = { date, _ ->
                 startDate = date
                 showStartDatePicker = false
+            },
+        )
+    }
+}
+
+@Composable
+private fun ShiftCancellationDialog(
+    pattern: ShiftPattern,
+    palette: DotCalPalette,
+    onDismiss: () -> Unit,
+    onPreview: (LocalDate, LocalDate, (ShiftGenerationPreview) -> Unit) -> Unit,
+    onApply: (ShiftGenerationPreview) -> Unit,
+) {
+    var startDate by remember(pattern.id) { mutableStateOf(LocalDate.now()) }
+    var endDate by remember(pattern.id) { mutableStateOf(LocalDate.now().plusMonths(3)) }
+    var pickingStart by remember { mutableStateOf(false) }
+    var pickingEnd by remember { mutableStateOf(false) }
+    var preview by remember(pattern.id) { mutableStateOf<ShiftGenerationPreview?>(null) }
+    var isLoading by remember(pattern.id) { mutableStateOf(false) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = palette.dialogSurface,
+        title = {
+            Text(
+                stringResource(if (preview == null) R.string.shift_cancel_shifts else R.string.shift_cancel_preview_title),
+                color = palette.primaryText,
+                fontFamily = LocalHeadingFont.current,
+            )
+        },
+        text = {
+            preview?.let { ShiftGenerationPreviewContent(it, palette) } ?: Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(pattern.name, color = palette.primaryText, fontFamily = mono, fontWeight = FontWeight.SemiBold)
+                Text(stringResource(R.string.shift_cancel_description), color = palette.secondaryText, fontFamily = mono, fontSize = 12.sp)
+                ShiftDateRow(stringResource(R.string.shift_cancel_from), startDate, palette) { pickingStart = true }
+                ShiftDateRow(stringResource(R.string.shift_cancel_through), endDate, palette) { pickingEnd = true }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = !isLoading && (preview == null || preview!!.removedCount > 0),
+                onClick = {
+                    preview?.let(onApply) ?: run {
+                        isLoading = true
+                        onPreview(startDate, endDate) {
+                            preview = it
+                            isLoading = false
+                        }
+                    }
+                },
+            ) {
+                if (isLoading) {
+                    CircularProgressIndicator(modifier = Modifier.size(18.dp), color = palette.accent, strokeWidth = 2.dp)
+                } else {
+                    Text(
+                        stringResource(if (preview == null) R.string.shift_preview_review else R.string.shift_cancel_confirm),
+                        color = if (preview == null || preview!!.removedCount > 0) palette.accent else palette.disabledText,
+                    )
+                }
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = { if (preview == null) onDismiss() else preview = null }) {
+                Text(stringResource(if (preview == null) R.string.action_cancel else R.string.shift_preview_back), color = palette.primaryText)
+            }
+        },
+    )
+    if (pickingStart) {
+        DateTimeChoiceSheet(
+            title = stringResource(R.string.shift_cancel_from),
+            selectedDate = startDate,
+            selectedTime = LocalTime.NOON,
+            minDate = null,
+            includeTime = false,
+            palette = palette,
+            onDismiss = { pickingStart = false },
+            onSelected = { date, _ ->
+                startDate = date
+                if (endDate.isBefore(date)) endDate = date
+                pickingStart = false
+            },
+        )
+    }
+    if (pickingEnd) {
+        DateTimeChoiceSheet(
+            title = stringResource(R.string.shift_cancel_through),
+            selectedDate = endDate,
+            selectedTime = LocalTime.NOON,
+            minDate = startDate,
+            includeTime = false,
+            palette = palette,
+            onDismiss = { pickingEnd = false },
+            onSelected = { date, _ ->
+                endDate = date.coerceAtLeast(startDate)
+                pickingEnd = false
             },
         )
     }

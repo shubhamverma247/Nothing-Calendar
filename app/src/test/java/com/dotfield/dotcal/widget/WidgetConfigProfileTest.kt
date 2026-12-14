@@ -8,6 +8,47 @@ import org.junit.Test
 class WidgetConfigProfileTest {
 
     @Test
+    fun `selecting tasks enables open and completed rows for ticking and unticking`() {
+        val tasks = withCategory(
+            WidgetInstanceConfig(WidgetCategory.Schedule, WidgetViewType.Agenda),
+            WidgetCategory.Tasks,
+        )
+
+        assertTrue(tasks.content.showTasks)
+        assertTrue(tasks.content.showCompletedTasks)
+    }
+
+    @Test
+    fun `legacy tasks config enables completed rows for unticking`() {
+        val legacy = listOf(
+            "category\tTasks",
+            "viewType\tTaskList",
+            "content.showTasks\ttrue",
+            "content.showCompletedTasks\tfalse",
+        ).joinToString("\n")
+
+        val decoded = WidgetInstanceConfig.decodeOrDefault(
+            legacy,
+            WidgetInstanceConfig(WidgetCategory.Tasks, WidgetViewType.TaskList),
+        )
+
+        assertTrue(decoded.content.showCompletedTasks)
+    }
+
+    @Test
+    fun `current tasks config preserves explicit completed-row preference`() {
+        val config = WidgetInstanceConfig(
+            category = WidgetCategory.Tasks,
+            viewType = WidgetViewType.TaskList,
+            content = WidgetContentOptions(showTasks = true, showCompletedTasks = false),
+        )
+
+        val decoded = WidgetInstanceConfig.decodeOrDefault(config.encode(), config)
+
+        assertFalse(decoded.content.showCompletedTasks)
+    }
+
+    @Test
     fun `dateOnly and countdown are fully fixed widgets`() {
         for (kind in listOf(LegacyWidgetKind.DateOnly, LegacyWidgetKind.Countdown)) {
             val profile = profileForKind(kind)

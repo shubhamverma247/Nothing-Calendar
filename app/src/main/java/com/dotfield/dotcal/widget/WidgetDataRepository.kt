@@ -11,6 +11,8 @@ import com.dotfield.dotcal.data.privacy.AppPrivacyManager
 import com.dotfield.dotcal.data.recurrence.expandRecurringEvents
 import com.dotfield.dotcal.data.sidestore.EventSideStoreNamespaces
 import com.dotfield.dotcal.data.sidestore.SharedSideStore
+import com.dotfield.dotcal.data.tasks.TaskOccurrenceCompletion
+import com.dotfield.dotcal.data.tasks.applyTaskOccurrenceCompletions
 import com.dotfield.dotcal.prefs.calendarPreferencesDataStore
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.Dispatchers
@@ -25,6 +27,7 @@ import java.util.Locale
 
 data class WidgetEventItem(
     val id: String,
+    val actionId: String,
     val title: String,
     val timeLabel: String,
     val location: String,
@@ -32,6 +35,7 @@ data class WidgetEventItem(
     val dayOfMonth: String,
     val startTimeMs: Long,
     val countdownDays: String,
+    val isCompleted: Boolean,
 )
 
 data class WidgetCalendarDay(
@@ -108,8 +112,17 @@ class WidgetDataRepository(
             emptyList()
         }
         val tasks = if (config.content.showTasks || config.category == WidgetCategory.Tasks) {
-            dao.getOpenTasksForWidget(rangeEnd.atStartMs(zoneId), accountId)
-                .filterNot { it.baseEventId() in privateIds }
+            val completions = sideStore.readNamespace(TaskOccurrenceCompletion.Namespace)
+            val expandedTasks = expandRecurringEvents(
+                events = dao.getTasksForWidget(today.atStartMs(zoneId), rangeEnd.atStartMs(zoneId), accountId)
+                    .filterNot { it.baseEventId() in privateIds },
+                rangeStart = today,
+                rangeEndExclusive = rangeEnd,
+            )
+            selectWidgetTasks(
+                applyTaskOccurrenceCompletions(expandedTasks, completions),
+                showCompleted = config.content.showCompletedTasks,
+            )
                 .asWidgetItems(zoneId, use24Hour, nowMs)
                 .take(maxItems)
         } else {
@@ -189,6 +202,7 @@ class WidgetDataRepository(
             val dateTime = Instant.ofEpochMilli(event.startTimeMs).atZone(zoneId)
             WidgetEventItem(
                 id = event.baseEventId(),
+                actionId = event.id,
                 title = event.title.toWidgetTitleCase(),
                 timeLabel = event.widgetTimeLabel(zoneId, use24Hour),
                 location = event.location.trim(),
@@ -196,6 +210,7 @@ class WidgetDataRepository(
                 dayOfMonth = dateTime.dayOfMonth.toString(),
                 startTimeMs = event.startTimeMs,
                 countdownDays = CountdownPinStore.daysUntil(event.startTimeMs, zoneId, nowMs).toString(),
+                isCompleted = event.isCompleted == 1,
             )
         }
     }
@@ -243,4 +258,20 @@ class WidgetDataRepository(
             return WidgetDataRepository(context.applicationContext, DotCalDatabase.create(context).calendarDao())
         }
     }
+}
+
+internal fun selectWidgetTasks(tasks: List<CalendarEvent>, showCompleted: Boolean): List<CalendarEvent> {
+    return tasks
+        .filter { showCompleted || it.isCompleted == 0 }
+        .sortedWith(
+            compareBy<CalendarEvent> { it.startTimeMs }
+                .thenComparator { left, right ->
+                    if (left.isCompleted == 1 && right.isCompleted == 1) {
+                        compareValues(right.completedAtMs ?: 0L, left.completedAtMs ?: 0L)
+                    } else {
+                        compareValues(left.isCompleted, right.isCompleted)
+                    }
+                }
+                .thenBy { it.title },
+        )
 }

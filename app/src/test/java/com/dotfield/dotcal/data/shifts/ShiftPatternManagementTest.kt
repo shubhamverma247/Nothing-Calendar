@@ -1,6 +1,9 @@
 package com.dotfield.dotcal.data.shifts
 
 import java.time.LocalDate
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
@@ -84,6 +87,112 @@ class ShiftPatternManagementTest {
 
         store.removeGenerationsForPattern(original.id)
         assertEquals(emptyList<ShiftGenerationRecord>(), store.listGenerations())
+    }
+
+    @Test
+    fun cancellingGeneratedShiftsPersistsTombstonesForEveryRequestedEvent() {
+        val store = ShiftPatternStore(temporaryFolder.root)
+        val firstDate = LocalDate.of(2026, 10, 3)
+        val secondDate = firstDate.plusDays(1)
+        store.saveGeneration(
+            ShiftGenerationRecord(
+                id = "generation",
+                patternId = "pattern",
+                generatedAtMs = 2L,
+                events = listOf(
+                    ShiftGenerationEvent(eventId = "first", date = firstDate),
+                    ShiftGenerationEvent(eventId = "second"),
+                ),
+                rangeStart = firstDate,
+                rangeEnd = secondDate,
+            ),
+        )
+
+        val persisted = store.markEventsCancelled(
+            mapOf(
+                "first" to firstDate,
+                "second" to secondDate,
+            ),
+        )
+
+        assertEquals(true, persisted)
+        assertEquals(
+            listOf(
+                ShiftGenerationEvent(eventId = "first", date = firstDate, cancelled = true),
+                ShiftGenerationEvent(eventId = "second", date = secondDate, cancelled = true),
+            ),
+            store.listGenerations().single().events,
+        )
+    }
+
+    @Test
+    fun cancellingGeneratedShiftsFailsWhenAnyRequestedEventIsUntracked() {
+        val store = ShiftPatternStore(temporaryFolder.root)
+        val date = LocalDate.of(2026, 10, 3)
+        val generation = ShiftGenerationRecord(
+            id = "generation",
+            patternId = "pattern",
+            generatedAtMs = 2L,
+            events = listOf(ShiftGenerationEvent(eventId = "tracked", date = date)),
+            rangeStart = date,
+            rangeEnd = date,
+        )
+        store.saveGeneration(generation)
+
+        val persisted = store.markEventsCancelled(
+            mapOf(
+                "tracked" to date,
+                "missing" to date,
+            ),
+        )
+
+        assertEquals(false, persisted)
+    }
+
+    @Test
+    fun concurrentCancellationsFromSeparateStoresPreserveEveryTombstone() {
+        val firstStore = ShiftPatternStore(temporaryFolder.root)
+        val secondStore = ShiftPatternStore(temporaryFolder.root)
+        val date = LocalDate.of(2026, 10, 3)
+        val events = buildList {
+            add(ShiftGenerationEvent(eventId = "first", date = date))
+            add(ShiftGenerationEvent(eventId = "second", date = date.plusDays(1)))
+            repeat(5_000) { index ->
+                add(ShiftGenerationEvent(eventId = "filler-$index", date = date.plusDays(2)))
+            }
+        }
+        firstStore.saveGeneration(
+            ShiftGenerationRecord(
+                id = "generation",
+                patternId = "pattern",
+                generatedAtMs = 2L,
+                events = events,
+                rangeStart = date,
+                rangeEnd = date.plusDays(2),
+            ),
+        )
+        val start = CountDownLatch(1)
+        val executor = Executors.newFixedThreadPool(2)
+        try {
+            val first = executor.submit<Boolean> {
+                start.await()
+                firstStore.markEventCancelled("first", date)
+            }
+            val second = executor.submit<Boolean> {
+                start.await()
+                secondStore.markEventCancelled("second", date.plusDays(1))
+            }
+
+            start.countDown()
+
+            assertEquals(true, first.get(10, TimeUnit.SECONDS))
+            assertEquals(true, second.get(10, TimeUnit.SECONDS))
+            val persisted = firstStore.listGenerations().single().events.associateBy { it.eventId }
+            assertEquals(true, persisted.getValue("first").cancelled)
+            assertEquals(true, persisted.getValue("second").cancelled)
+        } finally {
+            executor.shutdownNow()
+        }
     }
 
     @Test

@@ -1096,6 +1096,8 @@
 <string name="widget_display_allday">Показывать события на весь день</string>
 <string name="widget_display_tasks">Показывать задачи</string>
 <string name="widget_display_completed">Показывать завершённые задачи</string>
+<string name="widget_complete_task">Завершить задачу</string>
+<string name="widget_mark_task_incomplete">Отметить задачу как незавершённую</string>
 <string name="widget_display_today_highlight">Выделять сегодня</string>
 <string name="widget_display_week_numbers">Показывать номера недель</string>
 <string name="widget_density_low">Низкая</string>
@@ -1337,6 +1339,13 @@
     <string name="shift_pattern_delete_message">Выберите, должны ли созданные смены остаться в календаре. Для их удаления явно выберите вариант ниже.</string>
     <string name="shift_pattern_delete_keep_events">Удалить только шаблон</string>
     <string name="shift_pattern_delete_with_events">Удалить шаблон и смены</string>
+    <string name="shift_cancel_shifts">Отменить созданные смены</string>
+    <string name="shift_cancel_description">Выберите диапазон дат. DotCal удалит только неизменённые смены, созданные этим шаблоном, и сохранит изменённые или защищённые события.</string>
+    <string name="shift_cancel_from">Отменить начиная с</string>
+    <string name="shift_cancel_through">Отменить до</string>
+    <string name="shift_cancel_preview_title">Проверить отмену смен</string>
+    <string name="shift_cancel_confirm">Отменить смены</string>
+    <string name="shift_cancel_summary">Отменено смен: %1$d · сохранено: %2$d</string>
     <string name="shift_edit_pattern_title">Изменить шаблон</string>
     <string name="shift_pattern_presets">ГОТОВЫЕ СХЕМЫ</string>
     <string name="shift_preset_rotating_days_nights">Чередование дней и ночей</string>

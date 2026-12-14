@@ -102,7 +102,10 @@ interface CalendarDao : ReminderCenterStore {
         AND (
             :taskStatus = 'Any'
             OR (:taskStatus = 'Pending' AND calendar_events.isTask = 1 AND calendar_events.isCompleted = 0)
-            OR (:taskStatus = 'Completed' AND calendar_events.isTask = 1 AND calendar_events.isCompleted = 1)
+            OR (:taskStatus = 'Completed' AND calendar_events.isTask = 1 AND (
+                calendar_events.isCompleted = 1
+                OR (calendar_events.rrule IS NOT NULL AND calendar_events.rrule != '')
+            ))
         )
         AND (
             :dateRange = 'AnyTime'
@@ -203,14 +206,18 @@ interface CalendarDao : ReminderCenterStore {
         """
         SELECT * FROM calendar_events
         WHERE isTask = 1
-        AND isCompleted = 0
         AND (:accountId IS NULL OR accountId = :accountId)
         AND startTimeMs > 0
         AND startTimeMs < :rangeEndMs
-        ORDER BY startTimeMs ASC
+        AND (
+            isCompleted = 0
+            OR startTimeMs >= :rangeStartMs
+            OR (rrule IS NOT NULL AND rrule != '')
+        )
+        ORDER BY isCompleted ASC, startTimeMs ASC
         """,
     )
-    suspend fun getOpenTasksForWidget(rangeEndMs: Long, accountId: String?): List<CalendarEvent>
+    suspend fun getTasksForWidget(rangeStartMs: Long, rangeEndMs: Long, accountId: String?): List<CalendarEvent>
 
     @Query(
         """

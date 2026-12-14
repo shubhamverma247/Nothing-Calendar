@@ -56,6 +56,7 @@ import com.dotfield.dotcal.data.scheduling.FreeSlotRequest
 import com.dotfield.dotcal.data.smartviews.SmartView
 import com.dotfield.dotcal.data.smartviews.SmartViewMatcher
 import com.dotfield.dotcal.data.smartviews.SmartViewStore
+import com.dotfield.dotcal.data.smartviews.SmartViewTaskStatus
 import com.dotfield.dotcal.data.shifts.GeneratedShiftOccurrence
 import com.dotfield.dotcal.data.shifts.ShiftApplyResult
 import com.dotfield.dotcal.data.shifts.ShiftContextRequest
@@ -66,6 +67,7 @@ import com.dotfield.dotcal.data.shifts.ShiftEventMetadata
 import com.dotfield.dotcal.data.shifts.ShiftGenerationRecord
 import com.dotfield.dotcal.data.shifts.ShiftGenerationEvent
 import com.dotfield.dotcal.data.shifts.ShiftGenerationPreview
+import com.dotfield.dotcal.data.shifts.ShiftGenerationPreviewItem
 import com.dotfield.dotcal.data.shifts.ShiftEventFingerprint
 import com.dotfield.dotcal.data.shifts.ShiftExpectedEvent
 import com.dotfield.dotcal.data.shifts.ShiftDisplayTime
@@ -80,6 +82,7 @@ import com.dotfield.dotcal.data.shifts.buildShiftEventDraft
 import com.dotfield.dotcal.data.shifts.buildShiftPlanShareEvents
 import com.dotfield.dotcal.data.shifts.expandShiftPattern
 import com.dotfield.dotcal.data.shifts.buildShiftGenerationPreview
+import com.dotfield.dotcal.data.shifts.buildShiftCancellationPreview
 import com.dotfield.dotcal.data.shifts.buildShiftEventSignal
 import com.dotfield.dotcal.data.shifts.cancelledShiftPatternDates
 import com.dotfield.dotcal.data.shifts.parseShiftEventMetadata
@@ -91,11 +94,17 @@ import com.dotfield.dotcal.data.templates.EventTemplate
 import com.dotfield.dotcal.data.tasks.EveningTaskReviewAction
 import com.dotfield.dotcal.data.tasks.RepairMyDayPlanner
 import com.dotfield.dotcal.data.tasks.RepairMyDayPreview
+import com.dotfield.dotcal.data.tasks.TaskOccurrenceCompletion
+import com.dotfield.dotcal.data.tasks.applyTaskOccurrenceCompletions
+import com.dotfield.dotcal.data.tasks.completedRecurringTaskOccurrences
 import com.dotfield.dotcal.data.tasks.eveningReviewSchedule
 import com.dotfield.dotcal.data.tasks.isEveningTaskReviewEligible
 import com.dotfield.dotcal.data.tasks.isRepairMyDayEligible
+import com.dotfield.dotcal.data.tasks.pruneTaskOccurrenceCompletions
 import com.dotfield.dotcal.data.tasks.repairMyDayCandidates
+import com.dotfield.dotcal.data.tasks.removeTaskOccurrenceCompletions
 import com.dotfield.dotcal.data.tasks.runEveningTaskReviewMutation
+import com.dotfield.dotcal.data.tasks.setTaskCompletion
 import com.dotfield.dotcal.data.templates.EventTemplateStore
 import com.dotfield.dotcal.data.trash.DeletedSnapshot
 import com.dotfield.dotcal.data.trash.RecentlyDeletedStore
@@ -556,12 +565,16 @@ class DotCalRepository(
         val accounts = events.map { it.accountId }.toSet().mapNotNull { dao.getAccount(it) }
         val reminders = events.flatMap { dao.getRemindersForEvent(it.id) }
         val fileAttachments = exportBackupFileAttachments(events)
+        val exportedEventIds = events.mapTo(hashSetOf()) { it.id }
+        val taskOccurrenceCompletions = sideStore.readNamespace(TaskOccurrenceCompletion.Namespace)
+            .filterKeys { it.substringBefore(RECURRENCE_OCCURRENCE_SEPARATOR) in exportedEventIds }
         BackupSerializer.encode(
             BackupData(
                 accounts = accounts,
                 events = events,
                 reminders = reminders,
                 fileAttachments = fileAttachments,
+                taskOccurrenceCompletions = taskOccurrenceCompletions,
                 createdAtMs = System.currentTimeMillis(),
             ),
         )
@@ -607,6 +620,13 @@ class DotCalRepository(
                 remindersRestored += reminders.size
             }
             if (existing != null) eventsUpdated++ else eventsInserted++
+        }
+        val restoredTaskIds = data.events.asSequence().filter { it.isTask == 1 }.mapTo(hashSetOf()) { it.id }
+        data.taskOccurrenceCompletions.forEach { (occurrenceId, completedAtMs) ->
+            val masterId = occurrenceId.substringBefore(RECURRENCE_OCCURRENCE_SEPARATOR)
+            if (masterId in restoredTaskIds && completedAtMs.toLongOrNull() != null) {
+                sideStore.write(TaskOccurrenceCompletion.Namespace, occurrenceId, completedAtMs)
+            }
         }
         val restoredEventIds = data.events.map { it.id }.toSet()
         val fileAttachmentsByEventId = data.fileAttachments
@@ -866,9 +886,11 @@ class DotCalRepository(
     fun observeTasks(): Flow<List<CalendarEvent>> = dao.observeTasks().retryOnDatabaseLocked()
         .combine(privacyManager.observePrivateVaultIds()) { tasks, privateIds -> tasks.filterOutPrivate(privateIds) }
         .map { tasks ->
-            withContext(Dispatchers.Default) { expandRecurringTasks(tasks) }
+            val completions = sideStore.readNamespace(TaskOccurrenceCompletion.Namespace)
+            withContext(Dispatchers.Default) {
+                applyTaskOccurrenceCompletions(expandRecurringTasks(tasks), completions)
+            }
         }
-
     /**
      * Global Search (FREE): one-shot text match over user events + tasks (master rows).
      * Reuses [CalendarDao.searchUserEvents] for the SQL LIKE, then drops Private Vault items
@@ -904,10 +926,18 @@ class DotCalRepository(
             rangeEndMs = queryRange?.endMs ?: Long.MAX_VALUE,
             providerRdateIds = providerRdates.keys.toList(),
         ).filterOutPrivate(privateIds)
+        val completions = sideStore.readNamespace(TaskOccurrenceCompletion.Namespace)
         val expansionRange = SmartViewMatcher.recurrenceExpansionRange(view.dateRange, today)
-            ?: return@withContext events
+            ?: return@withContext if (view.taskStatus == SmartViewTaskStatus.Completed) {
+                completedRecurringTaskOccurrences(events, completions)
+            } else {
+                events
+            }
         withContext(Dispatchers.Default) {
-            expandRecurringEvents(events, expansionRange.first, expansionRange.second, providerRdates)
+            applyTaskOccurrenceCompletions(
+                expandRecurringEvents(events, expansionRange.first, expansionRange.second, providerRdates),
+                completions,
+            )
         }
     }
 
@@ -1257,6 +1287,8 @@ class DotCalRepository(
         }
         dao.getRemindersForEvent(event.id).forEach { reminderScheduler.cancelReminder(it.alarmRequestCode) }
         dao.upsertEvent(event)
+        if (event.id != eventId) removeTaskOccurrenceCompletions(sideStore, eventId)
+        if (event.isTask == 1) pruneTaskOccurrenceCompletions(sideStore, event)
         writeGhostFlag(event.id, data.isGhost)
         replaceEventFileAttachments(event.id, data.fileAttachments, previousEventId = eventId)
         dao.deleteRemindersForEvent(event.id)
@@ -1308,7 +1340,18 @@ class DotCalRepository(
         val reminders = dao.getRemindersForEvent(eventId)
         reminders.forEach { reminderScheduler.cancelReminder(it.alarmRequestCode) }
         val master = dao.getEvent(eventId) ?: event
-        recentlyDeletedStore.save(master, reminders, System.currentTimeMillis())
+        val taskOccurrenceCompletions = if (master.isTask == 1) {
+            val prefix = eventId + RECURRENCE_OCCURRENCE_SEPARATOR
+            sideStore.readNamespace(TaskOccurrenceCompletion.Namespace).filterKeys { it.startsWith(prefix) }
+        } else {
+            emptyMap()
+        }
+        recentlyDeletedStore.save(
+            event = master,
+            reminders = reminders,
+            deletedAtMs = System.currentTimeMillis(),
+            taskOccurrenceCompletions = taskOccurrenceCompletions,
+        )
         event.googleEventId?.let { googleEventId ->
             withContext(Dispatchers.IO) {
                 calendarProviderDataSource.deleteEvent(googleEventId)
@@ -1322,6 +1365,7 @@ class DotCalRepository(
         }
         dao.deleteRemindersForEvent(eventId)
         dao.deleteEvent(eventId)
+        removeTaskOccurrenceCompletions(sideStore, eventId)
         unlinkLinkedEventKit(eventId)
         sideStore.remove(SHIFT_EVENT_METADATA_NAMESPACE, eventId)
         updateWidgets()
@@ -1448,6 +1492,7 @@ class DotCalRepository(
             )
         dao.getRemindersForEvent(taskId).forEach { reminderScheduler.cancelReminder(it.alarmRequestCode) }
         dao.upsertEvent(task)
+        pruneTaskOccurrenceCompletions(sideStore, task)
         dao.deleteRemindersForEvent(taskId)
         if (hasDueDate) {
             data.reminderMinutes?.let { minutes ->
@@ -1465,13 +1510,7 @@ class DotCalRepository(
     }
 
     suspend fun setTaskCompleted(task: CalendarEvent, completed: Boolean) {
-        val now = System.currentTimeMillis()
-        dao.updateTaskCompletion(
-            eventId = task.baseEventId(),
-            isCompleted = if (completed) 1 else 0,
-            completedAtMs = if (completed) now else null,
-            updatedAtMs = now,
-        )
+        setTaskCompletion(dao, sideStore, task.id, completed)
         updateWidgets()
     }
 
@@ -2049,6 +2088,9 @@ class DotCalRepository(
                 .filter { it.triggerAtMs > now && it.isDelivered == 0 }
                 .forEach { reminderScheduler.scheduleReminder(it, event) }
         }
+        snapshot.taskOccurrenceCompletions.forEach { (occurrenceId, completedAtMs) ->
+            sideStore.write(TaskOccurrenceCompletion.Namespace, occurrenceId, completedAtMs)
+        }
         recentlyDeletedStore.remove(eventId)
         updateWidgets()
         true
@@ -2548,6 +2590,89 @@ class DotCalRepository(
         )
     }
 
+    suspend fun previewShiftCancellation(
+        patternId: String,
+        rangeStart: LocalDate,
+        rangeEnd: LocalDate,
+    ): ShiftGenerationPreview = withContext(Dispatchers.IO) {
+        val pattern = shiftPatternStore.listPatterns().firstOrNull { it.id == patternId }
+            ?: return@withContext ShiftGenerationPreview(patternId, rangeStart, rangeEnd, items = emptyList())
+        val shiftTypes = shiftPatternStore.listTypes().associateBy { it.id }
+        val records = shiftPatternStore.listGenerations()
+            .filter { it.patternId == patternId && rangesOverlap(it.rangeStart, it.rangeEnd, rangeStart, rangeEnd) }
+        buildShiftCancellationPreview(
+            tracked = resolveTrackedShiftEvents(pattern, shiftTypes, records),
+            rangeStart = rangeStart,
+            rangeEnd = rangeEnd,
+        ).copy(patternId = patternId)
+    }
+
+    suspend fun applyShiftCancellation(requested: ShiftGenerationPreview): ShiftApplyResult = withContext(Dispatchers.IO) {
+        val preview = previewShiftCancellation(requested.patternId, requested.rangeStart, requested.rangeEnd)
+        if (preview.items != requested.items) {
+            return@withContext ShiftApplyResult(0, 0, preview.items.size, 0)
+        }
+        val pattern = shiftPatternStore.listPatterns().firstOrNull { it.id == preview.patternId }
+            ?: return@withContext ShiftApplyResult(0, 0, preview.items.size, 0)
+        val previousRecords = shiftPatternStore.listGenerations()
+            .filter { it.patternId == pattern.id && rangesOverlap(it.rangeStart, it.rangeEnd, preview.rangeStart, preview.rangeEnd) }
+        val removableIds = preview.items
+            .filter { it.action == ShiftPreviewAction.Removed }
+            .mapNotNull(ShiftGenerationPreviewItem::eventId)
+            .distinct()
+        val previousEvents = removableIds.mapNotNull { dao.getEvent(it) }
+        val previousReminders = previousEvents.flatMap { dao.getRemindersForEvent(it.id) }
+        val previousShiftMetadata = previousEvents.associate { event ->
+            event.id to sideStore.read(SHIFT_EVENT_METADATA_NAMESPACE, event.id)
+        }
+        if (previousEvents.size != removableIds.size || previousEvents.isEmpty()) {
+            return@withContext ShiftApplyResult(0, 0, preview.items.size, 0)
+        }
+        val cancelledDates = preview.items
+            .filter { it.action == ShiftPreviewAction.Removed }
+            .mapNotNull { item -> item.eventId?.let { eventId -> eventId to item.date } }
+            .toMap()
+        val undoToken = BulkEditUndoToken(
+            previousEvents = previousEvents,
+            previousReminders = previousReminders,
+            deletedSnapshotIds = removableIds,
+            previousShiftGenerations = previousRecords,
+            previousShiftMetadata = previousShiftMetadata,
+        )
+        val tombstonesPersisted = shiftPatternStore.markEventsCancelled(cancelledDates)
+        if (!tombstonesPersisted) {
+            previousRecords.forEach(shiftPatternStore::saveGeneration)
+            return@withContext ShiftApplyResult(0, 0, preview.items.size, 0)
+        }
+        if (!dao.deleteEventsIfCurrent(previousEvents)) {
+            previousRecords.forEach(shiftPatternStore::saveGeneration)
+            return@withContext ShiftApplyResult(0, 0, preview.items.size, 0)
+        }
+        try {
+            val remindersByEventId = previousReminders.groupBy(EventReminder::eventId)
+            previousEvents.forEach { event ->
+                val reminders = remindersByEventId[event.id].orEmpty()
+                reminders.forEach { reminderScheduler.cancelReminder(it.alarmRequestCode) }
+                recentlyDeletedStore.save(event, reminders, System.currentTimeMillis())
+                removeTaskOccurrenceCompletions(sideStore, event.id)
+                unlinkLinkedEventKit(event.id)
+                sideStore.remove(SHIFT_EVENT_METADATA_NAMESPACE, event.id)
+            }
+            updateWidgets()
+        } catch (error: Throwable) {
+            undoBulkEdit(undoToken)
+            if (error is CancellationException) throw error
+            return@withContext ShiftApplyResult(0, 0, preview.items.size, 0)
+        }
+        ShiftApplyResult(
+            createdCount = 0,
+            updatedCount = 0,
+            skippedCount = preview.skippedCount,
+            removedCount = removableIds.size,
+            undoToken = undoToken,
+        )
+    }
+
     suspend fun buildShiftPlanShareEvents(
         patternId: String,
         rangeStart: LocalDate,
@@ -2855,6 +2980,7 @@ class DotCalRepository(
             updatedMaster
         }
         dao.upsertEvent(syncedMaster)
+        if (syncedMaster.isTask == 1) pruneTaskOccurrenceCompletions(sideStore, syncedMaster)
         updateWidgets()
         return syncedMaster
     }
@@ -2923,6 +3049,8 @@ class DotCalRepository(
             ?: emptyList()
         val syncedNewEvent = syncProviderBackedEvent(null, newEvent, reminderMinutes)
         dao.upsertEvent(syncedNewEvent)
+        if (syncedOldEvent.isTask == 1) pruneTaskOccurrenceCompletions(sideStore, syncedOldEvent)
+        if (syncedNewEvent.isTask == 1) pruneTaskOccurrenceCompletions(sideStore, syncedNewEvent)
         writeGhostFlag(syncedNewEvent.id, data.isGhost)
         replaceEventFileAttachments(syncedNewEvent.id, data.fileAttachments, previousEventId = data.eventId)
         reminderMinutes.forEach { minutes ->
@@ -2958,6 +3086,7 @@ class DotCalRepository(
         )
         val syncedMaster = syncProviderBackedEvent(master, updatedMaster, reminders.map { it.minutesBefore })
         dao.upsertEvent(syncedMaster)
+        if (syncedMaster.isTask == 1) pruneTaskOccurrenceCompletions(sideStore, syncedMaster)
         updateWidgets()
         return syncedMaster
     }
@@ -3138,7 +3267,7 @@ private fun CalendarAccount.isReadOnlyGeneratedAccount(): Boolean {
         displayName.startsWith("Holidays -", ignoreCase = true)
 }
 
-private const val RECURRENCE_OCCURRENCE_SEPARATOR = "::occurrence::"
+internal const val RECURRENCE_OCCURRENCE_SEPARATOR = "::occurrence::"
 private const val DATABASE_LOCK_RETRY_LIMIT = 4L
 private const val DATABASE_LOCK_RETRY_BASE_DELAY_MS = 120L
 private const val DATABASE_LOCK_TAG = "DotCalRepository"

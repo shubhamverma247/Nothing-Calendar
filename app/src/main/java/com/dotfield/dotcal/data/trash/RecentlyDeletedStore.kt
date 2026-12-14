@@ -15,6 +15,7 @@ data class DeletedSnapshot(
     val event: CalendarEvent,
     val reminders: List<EventReminder>,
     val deletedAtMs: Long,
+    val taskOccurrenceCompletions: Map<String, String> = emptyMap(),
 )
 
 /**
@@ -31,10 +32,15 @@ class RecentlyDeletedStore(context: Context) {
     private val dir: File = File(context.applicationContext.filesDir, DIR_NAME)
 
     /** Snapshot an event and its reminders before it is hard-deleted. Never throws. */
-    fun save(event: CalendarEvent, reminders: List<EventReminder>, deletedAtMs: Long) {
+    fun save(
+        event: CalendarEvent,
+        reminders: List<EventReminder>,
+        deletedAtMs: Long,
+        taskOccurrenceCompletions: Map<String, String> = emptyMap(),
+    ) {
         runCatching {
             if (!dir.exists()) dir.mkdirs()
-            val json = encode(event, reminders, deletedAtMs)
+            val json = encode(event, reminders, deletedAtMs, taskOccurrenceCompletions)
             fileFor(event.id).writeText(json.toString())
         }
     }
@@ -95,7 +101,12 @@ class RecentlyDeletedStore(context: Context) {
 
     private fun fileFor(eventId: String): File = File(dir, safeName(eventId) + EXT)
 
-    private fun encode(event: CalendarEvent, reminders: List<EventReminder>, deletedAtMs: Long): JSONObject {
+    private fun encode(
+        event: CalendarEvent,
+        reminders: List<EventReminder>,
+        deletedAtMs: Long,
+        taskOccurrenceCompletions: Map<String, String>,
+    ): JSONObject {
         val e = JSONObject()
             .put("id", event.id)
             .put("accountId", event.accountId)
@@ -130,10 +141,15 @@ class RecentlyDeletedStore(context: Context) {
                     .put("isDelivered", reminder.isDelivered),
             )
         }
+        val completions = JSONObject()
+        taskOccurrenceCompletions.forEach { (occurrenceId, completedAtMs) ->
+            completions.put(occurrenceId, completedAtMs)
+        }
         return JSONObject()
             .put("deletedAtMs", deletedAtMs)
             .put("event", e)
             .put("reminders", r)
+            .put("taskOccurrenceCompletions", completions)
     }
 
     private fun decode(text: String): DeletedSnapshot {
@@ -179,10 +195,15 @@ class RecentlyDeletedStore(context: Context) {
                 ),
             )
         }
+        val completionsJson = root.optJSONObject("taskOccurrenceCompletions") ?: JSONObject()
+        val taskOccurrenceCompletions = completionsJson.keys().asSequence().associateWith { occurrenceId ->
+            completionsJson.getString(occurrenceId)
+        }
         return DeletedSnapshot(
             event = event,
             reminders = reminders,
             deletedAtMs = root.getLong("deletedAtMs"),
+            taskOccurrenceCompletions = taskOccurrenceCompletions,
         )
     }
 

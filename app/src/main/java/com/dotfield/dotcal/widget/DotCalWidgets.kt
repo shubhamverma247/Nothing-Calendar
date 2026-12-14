@@ -51,6 +51,8 @@ import androidx.glance.layout.height
 import androidx.glance.layout.padding
 import androidx.glance.layout.size
 import androidx.glance.layout.width
+import androidx.glance.semantics.contentDescription
+import androidx.glance.semantics.semantics
 import androidx.glance.text.FontFamily
 import androidx.glance.text.FontWeight
 import androidx.glance.text.Text
@@ -58,6 +60,9 @@ import androidx.glance.text.TextAlign
 import androidx.glance.text.TextStyle
 import androidx.glance.unit.ColorProvider
 import com.dotfield.dotcal.R
+import com.dotfield.dotcal.data.DotCalDatabase
+import com.dotfield.dotcal.data.sidestore.SharedSideStore
+import com.dotfield.dotcal.data.tasks.setTaskCompletion
 import com.dotfield.dotcal.prefs.CalendarPreferences
 import java.time.Duration
 import java.time.LocalDate
@@ -299,7 +304,7 @@ private fun CompactMonthWidget(context: Context, palette: DotCalWidgetPalette) {
     val metrics = compactMonthMetrics(LocalSize.current)
     val settings = currentDotCalWidgetSettings()
     val monthDate = LocalDate.now().plusMonths(settings.monthOffset.toLong())
-    val monthLabel = monthDate.format(DateTimeFormatter.ofPattern("MMMM yyyy", Locale.getDefault()))
+    val monthLabel = monthDate.format(DateTimeFormatter.ofPattern("MMMM yyyy", widgetLocale()))
     val days = widgetMonthDays(monthDate, LocalDate.now(), settings.weekStart)
     WidgetSurfaceBox(palette) {
         Column(
@@ -338,7 +343,7 @@ private fun SmallWidget(
         ) {
             Box(modifier = GlanceModifier.fillMaxWidth().height(18.dp), contentAlignment = Alignment.CenterStart) {
                 Text(
-                    today.format(DateTimeFormatter.ofPattern("EEEE", Locale.getDefault())).uppercase(Locale.getDefault()),
+                    today.format(DateTimeFormatter.ofPattern("EEEE", widgetLocale())).uppercase(widgetLocale()),
                     maxLines = 1,
                     modifier = GlanceModifier.width(88.dp),
                     style = monoStyle(palette.primary, 12, FontWeight.Bold),
@@ -349,7 +354,7 @@ private fun SmallWidget(
             }
             Spacer(GlanceModifier.height(4.dp))
             Text(
-                today.format(DateTimeFormatter.ofPattern("MMM d", Locale.getDefault())).uppercase(Locale.getDefault()),
+                today.format(DateTimeFormatter.ofPattern("MMM d", widgetLocale())).uppercase(widgetLocale()),
                 maxLines = 1,
                 style = monoStyle(palette.secondary, 11, FontWeight.Normal),
             )
@@ -495,7 +500,7 @@ private fun ShiftEventList(
         Column(modifier = GlanceModifier.fillMaxWidth()) {
             data.events.take(maxRows).forEach { item ->
                 Text(item.displayTitle(config), maxLines = 1, style = primaryStyle(palette, titleSize, FontWeight.Bold))
-                Text(item.dateLabel.uppercase(Locale.getDefault()) + " - " + item.timeLabel.uppercase(Locale.getDefault()), maxLines = 1, style = monoStyle(palette.secondary, 9, FontWeight.Normal))
+                Text(item.dateLabel.uppercase(widgetLocale()) + " - " + item.timeLabel.uppercase(widgetLocale()), maxLines = 1, style = monoStyle(palette.secondary, 9, FontWeight.Normal))
                 Spacer(GlanceModifier.height(3.dp))
             }
         }
@@ -586,28 +591,100 @@ private fun TasksWidget(
         Column(
             modifier = GlanceModifier
                 .fillMaxSize()
-                .padding(start = 16.dp, top = 14.dp, end = 14.dp, bottom = 14.dp)
-                .clickable(actionStartActivity(openCalendarTasksIntent(context))),
+                .padding(start = 16.dp, top = 14.dp, end = 14.dp, bottom = 14.dp),
         ) {
-            Text("TASKS", maxLines = 1, style = monoStyle(palette.secondary, 12, FontWeight.Bold))
+            Text(
+                "TASKS",
+                maxLines = 1,
+                style = monoStyle(palette.secondary, 12, FontWeight.Bold),
+                modifier = GlanceModifier.clickable(actionStartActivity(openCalendarTasksIntent(context))),
+            )
             Spacer(GlanceModifier.height(6.dp))
             if (data.tasks.isEmpty()) {
                 Text("ALL CAUGHT UP", maxLines = 1, style = monoStyle(palette.primary, 15, FontWeight.Bold))
                 Spacer(GlanceModifier.height(4.dp))
                 Text("No open tasks", maxLines = 1, style = monoStyle(palette.secondary, 11, FontWeight.Normal))
             } else if (widgetSize == DotCalWidgetSize.Small) {
-                Text(data.tasks.size.toString(), maxLines = 1, style = monoStyle(palette.accent, 34, FontWeight.Bold))
-                Text("OPEN", maxLines = 1, style = monoStyle(palette.secondary, 11, FontWeight.Bold))
+                TaskWidgetRow(context, data.tasks.first(), config, palette, showDate = false)
             } else {
-                data.tasks.take(3).forEach { task ->
-                    Text(task.displayTitle(config), maxLines = 1, style = primaryStyle(palette, 14, FontWeight.Bold))
-                    if (config.content.showTime) {
-                        Text(task.dateLabel.uppercase(Locale.getDefault()), maxLines = 1, style = monoStyle(palette.secondary, 9, FontWeight.Normal))
-                    }
+                val visibleRows = if (widgetSize == DotCalWidgetSize.Medium) 2 else 3
+                data.tasks.take(visibleRows).forEach { task ->
+                    TaskWidgetRow(context, task, config, palette, showDate = config.content.showTime)
                     Spacer(GlanceModifier.height(5.dp))
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun TaskWidgetRow(
+    context: Context,
+    task: WidgetEventItem,
+    config: WidgetInstanceConfig,
+    palette: DotCalWidgetPalette,
+    showDate: Boolean,
+) {
+    Row(modifier = GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Box(
+            modifier = GlanceModifier
+                .size(48.dp)
+                .semantics {
+                    contentDescription = context.getString(
+                        if (task.isCompleted) R.string.widget_mark_task_incomplete else R.string.widget_complete_task,
+                    )
+                }
+                .clickable(
+                    actionRunCallback<TaskCompletionAction>(
+                        actionParametersOf(
+                            TaskCompletionAction.TaskIdKey to task.actionId,
+                            TaskCompletionAction.CompletedKey to task.isCompleted,
+                        ),
+                    ),
+                ),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                if (task.isCompleted) "✓" else "○",
+                maxLines = 1,
+                style = monoStyle(if (task.isCompleted) palette.accent else palette.secondary, 18, FontWeight.Bold, TextAlign.Center),
+            )
+        }
+        Spacer(GlanceModifier.width(6.dp))
+        Column(
+            modifier = GlanceModifier
+                .fillMaxWidth()
+                .clickable(actionStartActivity(openCalendarTasksIntent(context))),
+        ) {
+            Text(
+                task.displayTitle(config),
+                maxLines = 1,
+                style = primaryStyle(if (task.isCompleted) palette.copy(primary = palette.secondary) else palette, 14, FontWeight.Bold),
+            )
+            if (showDate) {
+                Text(task.dateLabel.uppercase(widgetLocale()), maxLines = 1, style = monoStyle(palette.secondary, 9, FontWeight.Normal))
+            }
+        }
+    }
+}
+
+class TaskCompletionAction : ActionCallback {
+    override suspend fun onAction(context: Context, glanceId: GlanceId, parameters: ActionParameters) {
+        val taskId = parameters[TaskIdKey] ?: return
+        val completed = parameters[CompletedKey] ?: return
+        val appContext = context.applicationContext
+        val changed = setTaskCompletion(
+            dao = DotCalDatabase.create(appContext).calendarDao(),
+            sideStore = SharedSideStore(appContext),
+            taskId = taskId,
+            completed = !completed,
+        )
+        if (changed) WidgetUpdateWorker.updateNow(appContext)
+    }
+
+    companion object {
+        val TaskIdKey = ActionParameters.Key<String>("task_id")
+        val CompletedKey = ActionParameters.Key<Boolean>("task_completed")
     }
 }
 
@@ -784,7 +861,7 @@ private fun SmallHorizontalDivider() {
 
 @Composable
 private fun MonthTitle(monthLabel: String, palette: DotCalWidgetPalette) {
-    val parts = monthLabel.uppercase(Locale.getDefault()).split(" ")
+    val parts = monthLabel.uppercase(widgetLocale()).split(" ")
     Row(modifier = GlanceModifier.width(184.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(parts.firstOrNull().orEmpty(), maxLines = 1, style = monoStyle(palette.primary, 14, FontWeight.Bold))
         Spacer(GlanceModifier.width(10.dp))
@@ -832,7 +909,7 @@ private fun AgendaRow(
         Column(modifier = GlanceModifier.width(168.dp)) {
             Text(item.displayTitle(config), maxLines = 1, style = primaryStyle(palette, 14, FontWeight.Bold))
             if (config.content.showLocation && item.location.isNotBlank()) {
-                Text(item.location.uppercase(Locale.getDefault()), maxLines = 1, style = monoStyle(palette.secondary, 9, FontWeight.Normal))
+                Text(item.location.uppercase(widgetLocale()), maxLines = 1, style = monoStyle(palette.secondary, 9, FontWeight.Normal))
             }
         }
     }
@@ -885,7 +962,7 @@ private fun MediumAgendaRow(context: Context, item: WidgetEventItem, config: Wid
         Column(modifier = GlanceModifier.width(134.dp)) {
             Text(item.displayTitle(config), maxLines = 1, style = primaryStyle(palette, 14, FontWeight.Bold))
             if (config.content.showTime) {
-                Text(item.dateLabel.uppercase(Locale.getDefault()), maxLines = 1, style = monoStyle(palette.secondary, 9, FontWeight.Normal))
+                Text(item.dateLabel.uppercase(widgetLocale()), maxLines = 1, style = monoStyle(palette.secondary, 9, FontWeight.Normal))
             }
         }
     }
@@ -1323,6 +1400,10 @@ private fun compactMonthMetrics(size: DpSize): CompactMonthMetrics {
         )
     }
 }
+
+// Glance has no LocalConfiguration equivalent. Widget receivers refresh every instance when the
+// device configuration changes, so reading the process locale during each composition is current.
+private fun widgetLocale(): Locale = Locale.getDefault()
 
 private fun todayDayAbbrev(): String {
     return LocalDate.now().format(DateTimeFormatter.ofPattern("EEE", Locale.getDefault())).uppercase(Locale.getDefault())

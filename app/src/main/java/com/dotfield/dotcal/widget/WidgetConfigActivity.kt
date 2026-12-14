@@ -1224,7 +1224,7 @@ private fun displaySummary(config: WidgetInstanceConfig): String {
     return if (parts.isEmpty()) stringResource(R.string.widget_summary_basic) else parts.joinToString(", ")
 }
 
-private fun withCategory(config: WidgetInstanceConfig, category: WidgetCategory): WidgetInstanceConfig {
+internal fun withCategory(config: WidgetInstanceConfig, category: WidgetCategory): WidgetInstanceConfig {
     val viewType = when (category) {
         WidgetCategory.Calendar -> WidgetViewType.Month
         WidgetCategory.Schedule -> WidgetViewType.Agenda
@@ -1239,7 +1239,12 @@ private fun withCategory(config: WidgetInstanceConfig, category: WidgetCategory)
     } else {
         config.interaction.copy(tapAction = WidgetTapAction.OpenCalendar)
     }
-    return config.copy(category = category, viewType = viewType, interaction = interaction)
+    val content = if (category == WidgetCategory.Tasks && config.category != WidgetCategory.Tasks) {
+        config.content.copy(showTasks = true, showCompletedTasks = true)
+    } else {
+        config.content
+    }
+    return config.copy(category = category, viewType = viewType, content = content, interaction = interaction)
 }
 
 internal fun legacyKindForAppWidget(

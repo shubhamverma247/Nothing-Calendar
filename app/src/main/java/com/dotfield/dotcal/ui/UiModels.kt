@@ -2,6 +2,7 @@ package com.dotfield.dotcal.ui
 
 import androidx.annotation.StringRes
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import com.dotfield.dotcal.R
@@ -160,6 +161,7 @@ internal fun repeatRowLabel(rrule: String?): String {
  */
 @Composable
 internal fun nthWeekdayPhrase(byDay: ByDay, style: TextStyle = TextStyle.FULL): String {
+    val locale = LocalConfiguration.current.locales[0]
     val ord = stringResource(
         when (byDay.ordinal) {
             -1 -> R.string.recurrence_ordinal_last
@@ -170,7 +172,7 @@ internal fun nthWeekdayPhrase(byDay: ByDay, style: TextStyle = TextStyle.FULL): 
             else -> R.string.recurrence_ordinal_1st
         },
     )
-    return "$ord ${byDay.day.getDisplayName(style, Locale.getDefault())}"
+    return "$ord ${byDay.day.getDisplayName(style, locale)}"
 }
 
 /**

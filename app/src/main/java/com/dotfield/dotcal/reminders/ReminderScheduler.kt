@@ -289,7 +289,7 @@ class ReminderScheduler(private val context: Context) : EventReminderScheduler {
                 ReminderNotificationActionType.CompleteTask -> builder.addAction(
                     R.drawable.ic_notification,
                     appContext.getString(R.string.notification_action_complete_task),
-                    completeTaskPendingIntent(eventId, alarmRequestCode),
+                    completeTaskPendingIntent(eventId, alarmRequestCode, eventStartTimeMs),
                 )
             }
         }
@@ -314,7 +314,7 @@ class ReminderScheduler(private val context: Context) : EventReminderScheduler {
                 ReminderNotificationActionType.CompleteTask -> builder.addAction(
                     R.drawable.ic_notification,
                     appContext.getString(R.string.notification_action_complete_task),
-                    completeTaskPendingIntent(eventId, alarmRequestCode),
+                    completeTaskPendingIntent(eventId, alarmRequestCode, eventStartTimeMs),
                 )
             }
         }
@@ -544,11 +544,12 @@ class ReminderScheduler(private val context: Context) : EventReminderScheduler {
         )
     }
 
-    private fun completeTaskPendingIntent(eventId: String, alarmRequestCode: Int): PendingIntent {
+    private fun completeTaskPendingIntent(eventId: String, alarmRequestCode: Int, eventStartTimeMs: Long): PendingIntent {
         val intent = Intent(appContext, ReminderReceiver::class.java).apply {
             action = ReminderReceiver.ACTION_COMPLETE_TASK_REMINDER
             putExtra(ReminderReceiver.EXTRA_EVENT_ID, eventId)
             putExtra(ReminderReceiver.EXTRA_ALARM_REQUEST_CODE, alarmRequestCode)
+            putExtra(ReminderReceiver.EXTRA_EVENT_START_TIME_MS, eventStartTimeMs)
         }
         return PendingIntent.getBroadcast(
             appContext,

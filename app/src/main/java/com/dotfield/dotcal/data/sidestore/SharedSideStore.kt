@@ -12,9 +12,6 @@ class SharedSideStore(
 ) {
     constructor(context: Context) : this(File(context.applicationContext.filesDir, FILE_NAME))
 
-    private val mutex = Mutex()
-    private var cache: MutableMap<String, MutableMap<String, String>>? = null
-
     suspend fun read(namespace: String, key: String): String? = withContext(Dispatchers.IO) {
         mutex.withLock { loadLocked()[namespace]?.get(key) }
     }
@@ -40,21 +37,29 @@ class SharedSideStore(
         }
     }
 
+    suspend fun removeMatching(namespace: String, predicate: (String) -> Boolean) = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            val data = loadLocked()
+            val values = data[namespace] ?: return@withLock
+            val changed = values.keys.removeAll(predicate)
+            if (!changed) return@withLock
+            if (values.isEmpty()) data.remove(namespace)
+            persistLocked(data)
+        }
+    }
+
     private fun loadLocked(): MutableMap<String, MutableMap<String, String>> {
-        cache?.let { return it }
-        val loaded = if (file.exists()) parseStoreJson(file.readText()) else linkedMapOf()
-        cache = loaded
-        return loaded
+        return if (file.exists()) parseStoreJson(file.readText()) else linkedMapOf()
     }
 
     private fun persistLocked(data: Map<String, Map<String, String>>) {
         file.parentFile?.let { if (!it.exists()) it.mkdirs() }
         file.writeText(encodeStoreJson(data))
-        cache = data.mapValuesTo(linkedMapOf()) { (_, values) -> values.toMutableMap() }
     }
 
     companion object {
         private const val FILE_NAME = "dotcal_side_store.json"
+        private val mutex = Mutex()
 
         private fun encodeStoreJson(data: Map<String, Map<String, String>>): String {
             return data.entries.joinToString(prefix = "{", postfix = "}") { (namespace, values) ->

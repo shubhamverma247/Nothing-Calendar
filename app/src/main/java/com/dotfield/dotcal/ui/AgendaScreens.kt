@@ -50,6 +50,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -457,6 +458,7 @@ private fun DayDensityDot(
     modifier: Modifier = Modifier,
     onClick: () -> Unit,
 ) {
+    val locale = LocalConfiguration.current.locales[0]
     val dotSize = when (item.intensity) {
         0 -> 7.dp
         1 -> 11.dp
@@ -478,7 +480,7 @@ private fun DayDensityDot(
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Text(
-            item.date.dayOfWeek.getDisplayName(java.time.format.TextStyle.NARROW, Locale.getDefault()),
+            item.date.dayOfWeek.getDisplayName(java.time.format.TextStyle.NARROW, locale),
             color = if (selected) palette.primaryText else palette.secondaryText,
             fontFamily = mono,
             fontWeight = FontWeight.SemiBold,
@@ -609,6 +611,7 @@ private fun AgendaSelectionDot(selected: Boolean, palette: DotCalPalette) {
 
 @Composable
 internal fun AgendaDateHeader(date: LocalDate, isFirst: Boolean, palette: DotCalPalette) {
+    val locale = LocalConfiguration.current.locales[0]
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -626,7 +629,7 @@ internal fun AgendaDateHeader(date: LocalDate, isFirst: Boolean, palette: DotCal
         Spacer(modifier = Modifier.width(8.dp))
         Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
             Text(
-                date.dayOfWeek.getDisplayName(java.time.format.TextStyle.SHORT, Locale.getDefault()),
+                date.dayOfWeek.getDisplayName(java.time.format.TextStyle.SHORT, locale),
                 color = palette.accent,
                 fontFamily = mono,
                 fontWeight = FontWeight.SemiBold,
@@ -634,7 +637,7 @@ internal fun AgendaDateHeader(date: LocalDate, isFirst: Boolean, palette: DotCal
                 letterSpacing = 1.sp,
             )
             Text(
-                date.month.getDisplayName(java.time.format.TextStyle.SHORT, Locale.getDefault()),
+                date.month.getDisplayName(java.time.format.TextStyle.SHORT, locale),
                 color = palette.secondaryText,
                 fontFamily = mono,
                 fontWeight = FontWeight.Medium,

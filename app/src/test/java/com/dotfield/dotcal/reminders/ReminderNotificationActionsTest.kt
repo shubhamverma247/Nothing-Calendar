@@ -1,12 +1,42 @@
 package com.dotfield.dotcal.reminders
 
 import android.content.Intent
+import com.dotfield.dotcal.data.CalendarEvent
+import com.dotfield.dotcal.data.recurrenceOccurrenceId
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertArrayEquals
 import org.junit.Test
+import java.time.LocalDate
+import java.time.ZoneId
 
 class ReminderNotificationActionsTest {
+    @Test
+    fun recurringTaskReminderCompletesOnlyItsOccurrence() {
+        val start = LocalDate.of(2026, 12, 9).atTime(9, 0).atZone(ZoneId.of("UTC")).toInstant().toEpochMilli()
+        val task = CalendarEvent(
+            id = "daily-task",
+            accountId = "local",
+            title = "Daily task",
+            startTimeMs = start,
+            endTimeMs = start + 3_600_000L,
+            timeZone = "UTC",
+            isAllDay = 0,
+            colorHex = null,
+            rrule = "FREQ=DAILY",
+            source = "LOCAL",
+            googleEventId = null,
+            googleCalendarId = null,
+            isTask = 1,
+            completedAtMs = null,
+            voiceNotePath = null,
+            createdAtMs = start,
+            updatedAtMs = start,
+        )
+
+        assertEquals(recurrenceOccurrenceId(task.id, start), reminderCompletionTaskId(task, start))
+    }
+
     @Test
     fun fullScreenReminderUsesActivityTaskLaunchFlags() {
         val flags = ReminderNotificationActions.fullScreenIntentFlags()

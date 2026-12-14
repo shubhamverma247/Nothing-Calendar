@@ -177,7 +177,10 @@ class ReminderReceiver : BroadcastReceiver() {
                         val targetEventId = eventId ?: repository.getReminderByRequestCode(alarmRequestCode)?.eventId ?: return@runCatching
                         val task = repository.getEvent(targetEventId)
                         if (task?.isTask == 1) {
-                            repository.setTaskCompleted(task, completed = true)
+                            repository.setTaskCompleted(
+                                task.copy(id = reminderCompletionTaskId(task, eventStartTimeMs)),
+                                completed = true,
+                            )
                             DotCalGlyphBridge.taskCompleted(
                                 context,
                                 reminderGlyphEventId(
@@ -243,4 +246,12 @@ internal fun reminderGlyphEventId(event: CalendarEvent?, fallbackEventId: String
     if (event == null || occurrenceStartMs <= 0L) return fallbackEventId
     val isRecurring = !event.rrule.isNullOrBlank() || !event.providerRdate.isNullOrBlank()
     return if (isRecurring) recurrenceOccurrenceId(event.baseEventId(), occurrenceStartMs) else fallbackEventId
+}
+
+internal fun reminderCompletionTaskId(task: CalendarEvent, occurrenceStartMs: Long): String {
+    return if (!task.rrule.isNullOrBlank() && occurrenceStartMs > 0L) {
+        recurrenceOccurrenceId(task.baseEventId(), occurrenceStartMs)
+    } else {
+        task.id
+    }
 }

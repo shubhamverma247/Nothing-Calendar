@@ -123,6 +123,41 @@ class ShiftGenerationPlannerTest {
         assertEquals(listOf("safe"), removableGeneratedShiftEventIds(tracked))
     }
 
+    @Test
+    fun cancellationPreviewRemovesOnlyUnprotectedEventsInRange() {
+        val start = LocalDate.of(2026, 10, 10)
+        val tracked = listOf(
+            tracked(start.minusDays(1), "before", fingerprint("Before")),
+            tracked(start, "safe", fingerprint("Safe")),
+            tracked(start.plusDays(1), "edited", fingerprint("Edited"), ShiftSkipReason.ManuallyEdited),
+            tracked(start.plusDays(2), "provider", fingerprint("Provider"), ShiftSkipReason.ProviderBacked),
+            tracked(start.plusDays(3), "after", fingerprint("After")),
+        )
+
+        val preview = buildShiftCancellationPreview(tracked, start, start.plusDays(2))
+
+        assertEquals(listOf("safe", "edited", "provider"), preview.items.map { it.eventId })
+        assertEquals(
+            listOf(ShiftPreviewAction.Removed, ShiftPreviewAction.Skipped, ShiftPreviewAction.Skipped),
+            preview.items.map { it.action },
+        )
+        assertEquals(1, preview.removedCount)
+        assertEquals(2, preview.skippedCount)
+    }
+
+    @Test
+    fun cancellationPreviewDeduplicatesRecordsAndRejectsInvalidRange() {
+        val date = LocalDate.of(2026, 10, 10)
+        val duplicate = tracked(date, "same-event", fingerprint("Shift"))
+
+        val preview = buildShiftCancellationPreview(listOf(duplicate, duplicate), date, date)
+        val invalid = buildShiftCancellationPreview(listOf(duplicate), date.plusDays(1), date)
+
+        assertEquals(listOf("same-event"), preview.items.map { it.eventId })
+        assertEquals(1, preview.removedCount)
+        assertEquals(emptyList<ShiftGenerationPreviewItem>(), invalid.items)
+    }
+
     private fun expected(date: LocalDate, title: String) = ShiftExpectedEvent(
         date = date,
         title = title,

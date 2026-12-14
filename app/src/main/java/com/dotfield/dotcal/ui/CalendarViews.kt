@@ -75,6 +75,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
@@ -1521,6 +1522,7 @@ private fun DayHeader(
     highlighted: Boolean,
 ) {
     val haptic = LocalHapticFeedback.current
+    val locale = LocalConfiguration.current.locales[0]
     val highlightColor by animateColorAsState(
         targetValue = if (highlighted) palette.accent.copy(alpha = 0.18f) else Color.Transparent,
         animationSpec = tween(durationMillis = 500),
@@ -1556,7 +1558,7 @@ private fun DayHeader(
             verticalArrangement = Arrangement.Center,
         ) {
             Text(
-                selectedDate.format(dayHeaderFormatter).uppercase(Locale.getDefault()),
+                selectedDate.format(dayHeaderFormatter).uppercase(locale),
                 color = palette.primaryText,
                 fontFamily = mono,
                 fontWeight = FontWeight.SemiBold,
@@ -2272,7 +2274,7 @@ private fun weekDays(date: LocalDate, weekStart: DayOfWeek): List<LocalDate> {
 
 @Composable
 private fun currentResourceLocale(): Locale {
-    return LocalContext.current.resources.configuration.locales[0] ?: Locale.getDefault()
+    return LocalConfiguration.current.locales[0]
 }
 
 private fun weekDayLabels(weekStart: DayOfWeek, locale: Locale): List<String> {

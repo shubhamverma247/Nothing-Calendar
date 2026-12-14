@@ -59,6 +59,30 @@ fun removableGeneratedShiftEventIds(tracked: List<ShiftTrackedEvent>): List<Stri
         .distinct()
         .toList()
 
+fun buildShiftCancellationPreview(
+    tracked: List<ShiftTrackedEvent>,
+    rangeStart: LocalDate,
+    rangeEnd: LocalDate,
+): ShiftGenerationPreview {
+    if (rangeEnd.isBefore(rangeStart)) {
+        return ShiftGenerationPreview(rangeStart = rangeStart, rangeEnd = rangeEnd, items = emptyList())
+    }
+    val items = tracked
+        .distinctBy(ShiftTrackedEvent::eventId)
+        .filter { it.date in rangeStart..rangeEnd }
+        .sortedWith(compareBy(ShiftTrackedEvent::date, ShiftTrackedEvent::eventId))
+        .map { event ->
+            ShiftGenerationPreviewItem(
+                action = if (event.protectedReason == null) ShiftPreviewAction.Removed else ShiftPreviewAction.Skipped,
+                date = event.date,
+                title = event.title,
+                eventId = event.eventId,
+                skipReason = event.protectedReason,
+            )
+        }
+    return ShiftGenerationPreview(rangeStart = rangeStart, rangeEnd = rangeEnd, items = items)
+}
+
 data class ShiftGenerationPreviewItem(
     val action: ShiftPreviewAction,
     val date: LocalDate,

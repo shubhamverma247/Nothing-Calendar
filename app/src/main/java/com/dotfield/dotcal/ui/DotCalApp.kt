@@ -339,6 +339,15 @@ private data class CalendarPeriodViewState(
     val onThisDayMemories: List<OnThisDayMemory> = emptyList(),
 )
 
+private fun Context.currentString(@StringRes id: Int, vararg formatArgs: Any): String =
+    getString(id, *formatArgs)
+
+private fun Context.currentQuantityString(
+    @PluralsRes id: Int,
+    quantity: Int,
+    vararg formatArgs: Any,
+): String = resources.getQuantityString(id, quantity, *formatArgs)
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun DotCalApp(
@@ -532,8 +541,8 @@ fun DotCalApp(
     }
     val requestDeviceUnlock: () -> Unit = {
         val intent = keyguardManager.createConfirmDeviceCredentialIntent(
-            context.getString(R.string.unlock_device_title),
-            context.getString(R.string.unlock_device_subtitle),
+            context.currentString(R.string.unlock_device_title),
+            context.currentString(R.string.unlock_device_subtitle),
         )
         if (intent != null) {
             deviceCredentialLauncher.launch(intent)
@@ -984,7 +993,7 @@ fun DotCalApp(
             } ?: Log.w(ICS_IMPORT_TAG, "External calendar document was empty")
             showDotCalToast(context, palette, R.string.toast_file_read_failed)
         } else {
-            openIcsPreview(text, context.getString(R.string.toast_import_invalid_ics))
+            openIcsPreview(text, context.currentString(R.string.toast_import_invalid_ics))
         }
     }
 
@@ -1017,7 +1026,7 @@ fun DotCalApp(
             if (text.isNullOrBlank()) {
                 showDotCalToast(context, palette, R.string.toast_file_read_failed)
             } else {
-                openIcsPreview(text, context.getString(R.string.toast_import_invalid_ics))
+                openIcsPreview(text, context.currentString(R.string.toast_import_invalid_ics))
             }
         }
     }
@@ -1052,7 +1061,7 @@ fun DotCalApp(
                 showDotCalToast(
                     context,
                     palette,
-                    context.getString(
+                    context.currentString(
                         R.string.toast_restore_summary,
                         summary.eventsInserted,
                         summary.eventsUpdated,
@@ -2151,8 +2160,8 @@ fun DotCalApp(
                                 scope.launch {
                                     snackbarHostState.currentSnackbarData?.dismiss()
                                     val snackbarResult = snackbarHostState.showSnackbar(
-                                        message = context.getString(R.string.evening_review_change_saved),
-                                        actionLabel = context.getString(R.string.bulk_undo),
+                                        message = context.currentString(R.string.evening_review_change_saved),
+                                        actionLabel = context.currentString(R.string.bulk_undo),
                                         withDismissAction = true,
                                     )
                                     if (snackbarResult == SnackbarResult.ActionPerformed) {
@@ -2205,8 +2214,8 @@ fun DotCalApp(
                             scope.launch {
                                 snackbarHostState.currentSnackbarData?.dismiss()
                                 val snackbarResult = snackbarHostState.showSnackbar(
-                                    message = context.getString(R.string.repair_my_day_applied),
-                                    actionLabel = context.getString(R.string.bulk_undo),
+                                    message = context.currentString(R.string.repair_my_day_applied),
+                                    actionLabel = context.currentString(R.string.bulk_undo),
                                     withDismissAction = true,
                                 )
                                 if (snackbarResult == SnackbarResult.ActionPerformed) {
@@ -2600,9 +2609,9 @@ fun DotCalApp(
                                 val birthdayResult = result.getOrNull()
                                 val message = if (result.isSuccess && birthdayResult?.permissionDenied != true) {
                                     val imported = birthdayResult?.importedCount ?: 0
-                                    resources.getQuantityString(R.plurals.birthdays_imported, imported, imported)
+                                    context.currentQuantityString(R.plurals.birthdays_imported, imported, imported)
                                 } else {
-                                    context.getString(R.string.contacts_access_needed)
+                                    context.currentString(R.string.contacts_access_needed)
                                 }
                                 showDotCalToast(context, palette, message)
                             }
@@ -3117,7 +3126,7 @@ fun DotCalApp(
                                 showDotCalToast(
                                     context,
                                     palette,
-                                    context.getString(R.string.toast_import_summary, summary.inserted, summary.updated),
+                                    context.currentString(R.string.toast_import_summary, summary.inserted, summary.updated),
                                     Toast.LENGTH_LONG,
                                 )
                             }.onFailure {
@@ -3860,6 +3869,39 @@ fun DotCalApp(
                             result.updatedCount,
                             result.skippedCount,
                             result.removedCount,
+                        )
+                        val undoToken = result.undoToken
+                        if (undoToken == null) {
+                            showDotCalToast(context, palette, message, duration = Toast.LENGTH_LONG)
+                        } else {
+                            scope.launch {
+                                val dismissJob = launch {
+                                    delay(BULK_UNDO_SNACKBAR_MILLIS)
+                                    snackbarHostState.currentSnackbarData?.dismiss()
+                                }
+                                val snackbarResult = snackbarHostState.showSnackbar(
+                                    message = message,
+                                    actionLabel = undoActionLabel,
+                                )
+                                dismissJob.cancel()
+                                if (snackbarResult == SnackbarResult.ActionPerformed) {
+                                    viewModel.undoBulkEdit(undoToken) {
+                                        showDotCalToast(context, palette, R.string.toast_change_undone)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                onPreviewCancel = { patternId, rangeStart, rangeEnd, onReady ->
+                    viewModel.previewShiftCancellation(patternId, rangeStart, rangeEnd, onReady)
+                },
+                onCancelShifts = { preview ->
+                    viewModel.applyShiftCancellation(preview) { result ->
+                        val message = resources.getString(
+                            R.string.shift_cancel_summary,
+                            result.removedCount,
+                            result.skippedCount,
                         )
                         val undoToken = result.undoToken
                         if (undoToken == null) {

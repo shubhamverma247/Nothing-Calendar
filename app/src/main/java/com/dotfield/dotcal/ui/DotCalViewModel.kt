@@ -1050,6 +1050,26 @@ class DotCalViewModel(
         }
     }
 
+    fun previewShiftCancellation(
+        patternId: String,
+        rangeStart: LocalDate,
+        rangeEnd: LocalDate,
+        onDone: (ShiftGenerationPreview) -> Unit,
+    ) {
+        viewModelScope.launch {
+            onDone(repository.previewShiftCancellation(patternId, rangeStart, rangeEnd))
+        }
+    }
+
+    fun applyShiftCancellation(
+        preview: ShiftGenerationPreview,
+        onDone: (ShiftApplyResult) -> Unit = {},
+    ) {
+        viewModelScope.launch {
+            onDone(repository.applyShiftCancellation(preview))
+        }
+    }
+
     fun addShiftOnDate(
         shiftTypeId: String,
         date: LocalDate,

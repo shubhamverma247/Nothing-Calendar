@@ -174,6 +174,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -2833,6 +2834,7 @@ internal fun JumpToDateSheet(
 private fun CountdownDetailCard(event: CalendarEvent, palette: DotCalPalette, onShare: () -> Unit) {
     val zoneId = remember(event.timeZone) { runCatching { ZoneId.of(event.timeZone) }.getOrDefault(ZoneId.systemDefault()) }
     val days = remember(event.startTimeMs) { CountdownPinStore.daysUntil(event.startTimeMs, zoneId) }
+    val locale = LocalConfiguration.current.locales[0]
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -2854,7 +2856,7 @@ private fun CountdownDetailCard(event: CalendarEvent, palette: DotCalPalette, on
             pluralStringResource(
                 R.plurals.countdown_days_until,
                 days.toInt(),
-                event.title.uppercase(Locale.getDefault()),
+                event.title.uppercase(locale),
             ),
             color = palette.primaryText,
             fontFamily = mono,
@@ -3753,6 +3755,7 @@ private fun CustomRecurrenceSheet(
 
 @Composable
 private fun WeekdayPickerRow(selected: Set<DayOfWeek>, palette: DotCalPalette, onToggle: (DayOfWeek) -> Unit) {
+    val locale = LocalConfiguration.current.locales[0]
     val order = listOf(
         DayOfWeek.MONDAY, DayOfWeek.TUESDAY, DayOfWeek.WEDNESDAY, DayOfWeek.THURSDAY,
         DayOfWeek.FRIDAY, DayOfWeek.SATURDAY, DayOfWeek.SUNDAY,
@@ -3770,7 +3773,7 @@ private fun WeekdayPickerRow(selected: Set<DayOfWeek>, palette: DotCalPalette, o
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
-                    day.getDisplayName(java.time.format.TextStyle.NARROW, Locale.getDefault()),
+                    day.getDisplayName(java.time.format.TextStyle.NARROW, locale),
                     color = if (isOn) palette.onAccent else palette.secondaryText,
                     fontFamily = mono,
                     fontWeight = if (isOn) FontWeight.Bold else FontWeight.Normal,

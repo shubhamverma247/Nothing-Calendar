@@ -8,6 +8,20 @@ import java.io.File
 
 class SharedSideStoreTest {
     @Test
+    fun separateInstancesObserveEachOthersWrites() = runBlocking {
+        val file = File.createTempFile("dotcal-side-store-shared", ".json")
+        file.deleteOnExit()
+        val first = SharedSideStore(file)
+        val second = SharedSideStore(file)
+
+        first.write("task_completion", "first", "1")
+        assertEquals("1", second.read("task_completion", "first"))
+        first.write("task_completion", "second", "2")
+
+        assertEquals("2", second.read("task_completion", "second"))
+    }
+
+    @Test
     fun writeReadAndRemoveGhostNamespaceEntry() = runBlocking {
         val file = File.createTempFile("dotcal-side-store", ".json")
         file.deleteOnExit()
@@ -32,6 +46,22 @@ class SharedSideStoreTest {
         SharedSideStore(file).write("ghost_flags", "event-2", "1")
 
         assertEquals("1", SharedSideStore(file).read("ghost_flags", "event-2"))
+    }
+
+    @Test
+    fun removeMatchingDeletesOnlySelectedNamespaceKeys() = runBlocking {
+        val file = File.createTempFile("dotcal-side-store-remove-matching", ".json")
+        file.deleteOnExit()
+        val store = SharedSideStore(file)
+        store.write("task_completion", "daily::occurrence::1", "10")
+        store.write("task_completion", "daily::occurrence::2", "20")
+        store.write("task_completion", "other::occurrence::1", "30")
+        store.write("other_namespace", "daily::occurrence::1", "keep")
+
+        store.removeMatching("task_completion") { it.startsWith("daily::occurrence::") }
+
+        assertEquals(mapOf("other::occurrence::1" to "30"), store.readNamespace("task_completion"))
+        assertEquals("keep", store.read("other_namespace", "daily::occurrence::1"))
     }
 
     @Test

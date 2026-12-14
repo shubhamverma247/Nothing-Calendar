@@ -20,6 +20,7 @@ data class BackupData(
     val events: List<CalendarEvent>,
     val reminders: List<EventReminder>,
     val fileAttachments: List<BackupFileAttachment> = emptyList(),
+    val taskOccurrenceCompletions: Map<String, String> = emptyMap(),
     val hasFileAttachmentsSection: Boolean = true,
     val createdAtMs: Long,
 )
@@ -51,6 +52,8 @@ object BackupSerializer {
         for (reminder in data.reminders) reminders.put(encodeReminder(reminder))
         val fileAttachments = JSONArray()
         for (attachment in data.fileAttachments) fileAttachments.put(encodeFileAttachment(attachment))
+        val taskOccurrenceCompletions = JSONObject()
+        data.taskOccurrenceCompletions.forEach(taskOccurrenceCompletions::put)
         return JSONObject()
             .put("format", FORMAT)
             .put("version", VERSION)
@@ -59,6 +62,7 @@ object BackupSerializer {
             .put("events", events)
             .put("reminders", reminders)
             .put("fileAttachments", fileAttachments)
+            .put("taskOccurrenceCompletions", taskOccurrenceCompletions)
             .toString()
     }
 
@@ -83,11 +87,16 @@ object BackupSerializer {
         for (i in 0 until fileAttachmentsJson.length()) {
             fileAttachments.add(decodeFileAttachment(fileAttachmentsJson.getJSONObject(i)))
         }
+        val taskOccurrenceCompletionsJson = root.optJSONObject("taskOccurrenceCompletions") ?: JSONObject()
+        val taskOccurrenceCompletions = taskOccurrenceCompletionsJson.keys().asSequence().associateWith { key ->
+            taskOccurrenceCompletionsJson.optString(key)
+        }
         return BackupData(
             accounts = accounts,
             events = events,
             reminders = reminders,
             fileAttachments = fileAttachments,
+            taskOccurrenceCompletions = taskOccurrenceCompletions,
             hasFileAttachmentsSection = hasFileAttachmentsSection,
             createdAtMs = root.optLong("createdAtMs", 0L),
         )

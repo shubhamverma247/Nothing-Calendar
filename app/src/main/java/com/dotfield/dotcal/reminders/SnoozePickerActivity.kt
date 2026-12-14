@@ -46,6 +46,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -116,11 +117,12 @@ private fun SnoozePickerScreen(
     onSchedule: (Long, Int) -> Unit,
 ) {
     val context = LocalContext.current
-    val palette = remember {
+    val configuration = LocalConfiguration.current
+    val palette = remember(context, configuration.uiMode) {
         val prefs = context.getSharedPreferences("dotcal_boot", android.content.Context.MODE_PRIVATE)
         val mode = DotCalThemeMode.fromStorage(prefs.getString("theme_mode", null))
         val accent = AccentColor.fromStorage(prefs.getString("accent_color", null))
-        val systemDark = (context.resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) == android.content.res.Configuration.UI_MODE_NIGHT_YES
+        val systemDark = (configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) == android.content.res.Configuration.UI_MODE_NIGHT_YES
         dotCalPalette(mode, accent, systemDark)
     }
     var tab by remember { mutableIntStateOf(0) }
@@ -198,8 +200,8 @@ private fun SnoozePickerScreen(
                     Column(Modifier.fillMaxWidth()) {
                     if (snoozePickerTab(tab) == SnoozePickerTab.FOR) {
                         ReminderNotificationActions.SnoozePickerMinutes.forEach { minutes ->
-                            val label = if (minutes < 60) context.getString(R.string.snooze_picker_minutes, minutes) else context.getString(R.string.snooze_picker_one_hour)
-                            SnoozeRadioRow(label, context.getString(R.string.snooze_picker_after_this_time), Icons.Default.AccessTime, selectedForMinutes == minutes, palette) { selectedForMinutes = minutes; customDurationMinutes = null }
+                            val label = if (minutes < 60) stringResource(R.string.snooze_picker_minutes, minutes) else stringResource(R.string.snooze_picker_one_hour)
+                            SnoozeRadioRow(label, stringResource(R.string.snooze_picker_after_this_time), Icons.Default.AccessTime, selectedForMinutes == minutes, palette) { selectedForMinutes = minutes; customDurationMinutes = null }
                         }
                         SnoozeRadioRow(
                             title = if (customDurationMinutes == null) stringResource(R.string.snooze_picker_custom) else stringResource(R.string.snooze_picker_custom_minutes, customDurationMinutes!!),
