@@ -139,6 +139,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Snackbar
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
@@ -1701,7 +1702,12 @@ fun DotCalApp(
 
     // Group events by day once at the top level so the buckets survive Calendar <-> Tasks
     // <-> Settings switches and every calendar view reuses them instead of re-deriving.
-    val eventsByDate = remember(events) { eventsByVisibleDate(events) }
+    val calendarDateWindow = remember(month, selectedDate, weekStartDay) {
+        visibleCalendarDates(month, selectedDate, weekStartDay)
+    }
+    val eventsByDate = remember(events, calendarDateWindow) {
+        eventsByVisibleDate(events, calendarDateWindow)
+    }
     val shiftEventIds = remember(shiftEventMetadata) { shiftEventMetadata.keys }
     val appFontFamily = rememberAppFontFamily(appFont)
     CompositionLocalProvider(LocalHeadingFont provides appFontFamily) {
@@ -3783,9 +3789,16 @@ fun DotCalApp(
                         result.onSuccess { token ->
                             showLinkedEventKits = false
                             scope.launch {
-                                val snackbarResult = snackbarHostState.showSnackbar(
-                                    message = resources.getString(R.string.linked_kits_created),
-                                    actionLabel = undoActionLabel,
+                                val snackbarResult = withDismissTimeout(
+                                    timeoutMillis = BULK_UNDO_SNACKBAR_MILLIS,
+                                    show = {
+                                        snackbarHostState.showSnackbar(
+                                            message = resources.getString(R.string.linked_kits_created),
+                                            actionLabel = undoActionLabel,
+                                            duration = SnackbarDuration.Indefinite,
+                                        )
+                                    },
+                                    dismiss = { snackbarHostState.currentSnackbarData?.dismiss() },
                                 )
                                 if (snackbarResult == SnackbarResult.ActionPerformed) {
                                     viewModel.undoLinkedEventKit(token) { undone ->

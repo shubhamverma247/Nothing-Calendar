@@ -38,6 +38,55 @@ class UiHelpersTest {
     }
 
     @Test
+    fun longEventDateRangeKeepsExistingCapAndMultiDayClassification() {
+        val zone = ZoneId.of("UTC")
+        val startDate = LocalDate.of(2026, 1, 1)
+        val event = allDayEvent(
+            startDate.atStartOfDay(zone).toInstant().toEpochMilli(),
+            startDate.plusDays(400).atStartOfDay(zone).toInstant().toEpochMilli(),
+            zone.id,
+            "LOCAL",
+        )
+
+        assertEquals(370, event.visibleDates().size)
+        assertEquals(startDate.plusDays(369), event.visibleDates().last())
+        assertTrue(event.isMultiDayVisible())
+    }
+
+    @Test
+    fun visibleDateGroupingOnlyExpandsRequestedCalendarDates() {
+        val zone = ZoneId.of("UTC")
+        val startDate = LocalDate.of(2026, 1, 1)
+        val event = allDayEvent(
+            startDate.atStartOfDay(zone).toInstant().toEpochMilli(),
+            startDate.plusDays(400).atStartOfDay(zone).toInstant().toEpochMilli(),
+            zone.id,
+            "LOCAL",
+        )
+        val requestedDates = listOf(startDate.plusDays(2), startDate.plusDays(250), startDate.plusDays(371))
+
+        val grouped = eventsByVisibleDate(listOf(event), requestedDates)
+
+        assertEquals(setOf(requestedDates[0], requestedDates[1]), grouped.keys)
+        assertTrue(grouped.values.all { it == listOf(event) })
+    }
+
+    @Test
+    fun visibleCalendarDatesCoverTransitionPeriodsWithoutExpandingFullEventHistory() {
+        val month = LocalDate.of(2026, 10, 1)
+        val selectedDate = LocalDate.of(2026, 10, 14)
+
+        val dates = visibleCalendarDates(month, selectedDate, java.time.DayOfWeek.MONDAY)
+
+        assertTrue(dates.size <= 147)
+        assertTrue(LocalDate.of(2026, 9, 28) in dates)
+        assertTrue(LocalDate.of(2026, 11, 1) in dates)
+        val selectedWeekStart = weekTransitionKey(selectedDate, java.time.DayOfWeek.MONDAY)
+        assertTrue(selectedWeekStart.minusDays(7) in dates)
+        assertTrue(selectedWeekStart.plusDays(13) in dates)
+    }
+
+    @Test
     fun providerGhostEventDoesNotShowDottedBorder() {
         val event = allDayEvent(0L, 86_400_000L, "UTC", "GOOGLE").apply { isGhost = true }
         val localGhost = allDayEvent(0L, 86_400_000L, "UTC", "LOCAL").apply { isGhost = true }

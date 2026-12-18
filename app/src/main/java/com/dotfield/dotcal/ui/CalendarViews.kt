@@ -613,23 +613,29 @@ internal fun monthEventSlotsByDate(
     weekDates: List<LocalDate>,
     eventsByDate: Map<LocalDate, List<CalendarEvent>>,
     visibleSlotCount: Int,
+    visibleDatesForEvent: ((CalendarEvent) -> List<LocalDate>)? = null,
 ): Map<LocalDate, List<CalendarEvent?>> {
     if (visibleSlotCount <= 0) return weekDates.associateWith { emptyList() }
     val slotsByDate = weekDates.associateWith { MutableList<CalendarEvent?>(visibleSlotCount) { null } }
     val weekEvents = weekDates
         .flatMap { eventsByDate[it].orEmpty() }
         .distinctBy { it.id }
+    val visibleWeekDatesByEventId = visibleDatesForEvent?.let { resolver ->
+        weekEvents.associate { event -> event.id to resolver(event).filter { it in weekDates } }
+    } ?: weekDates.flatMap { date ->
+        eventsByDate[date].orEmpty().map { event -> event.id to date }
+    }.groupBy({ it.first }, { it.second }).mapValues { (_, dates) -> dates.distinct() }
     val multiDayEvents = weekEvents
         .filter { it.isMultiDayVisible() }
         .sortedWith(compareBy<CalendarEvent>(
-            { event -> event.visibleDates().firstOrNull { it in weekDates } ?: LocalDate.MAX },
-            { event -> -event.visibleDates().count { it in weekDates } },
+            { event -> visibleWeekDatesByEventId[event.id].orEmpty().firstOrNull() ?: LocalDate.MAX },
+            { event -> -visibleWeekDatesByEventId[event.id].orEmpty().size },
             { it.startTimeMs },
             { it.id },
         ))
 
     multiDayEvents.forEach { event ->
-        val dates = event.visibleDates().filter { it in weekDates }
+        val dates = visibleWeekDatesByEventId[event.id].orEmpty()
         val lane = (0 until visibleSlotCount).firstOrNull { index ->
             dates.all { date -> slotsByDate[date]?.get(index) == null }
         } ?: return@forEach

@@ -16,6 +16,10 @@ import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
+import androidx.work.Data
+import androidx.work.ExistingWorkPolicy
+import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.WorkManager
 import com.dotfield.dotcal.MainActivity
 import com.dotfield.dotcal.R
 import com.dotfield.dotcal.data.CalendarEvent
@@ -28,6 +32,7 @@ import com.dotfield.dotcal.data.ReminderCenterScheduler
 import kotlinx.coroutines.flow.first
 import java.text.DateFormat
 import java.util.Date
+import java.util.concurrent.TimeUnit
 
 interface EventReminderScheduler : ReminderCenterScheduler {
     fun scheduleReminder(
@@ -51,25 +56,37 @@ class ReminderScheduler(private val context: Context) : EventReminderScheduler {
         val triggerAtMs = plan?.triggerAtMs ?: reminder.triggerAtMs
         val effectiveOccurrenceStartMs = plan?.occurrenceStartMs ?: occurrenceStartTimeMs
         if (triggerAtMs <= nowMs) return
-        val pendingIntent = reminderPendingIntent(
-            requestCode = reminder.alarmRequestCode,
-            payload = ReminderAlarmPayload(
-                eventId = event.id,
-                alarmRequestCode = reminder.alarmRequestCode,
-                eventTitle = event.title,
-                minutesBefore = reminder.minutesBefore,
-                isTask = event.isTask == 1,
-                eventStartTimeMs = effectiveOccurrenceStartMs,
-            ),
+        val payload = ReminderAlarmPayload(
+            eventId = event.id,
+            alarmRequestCode = reminder.alarmRequestCode,
+            eventTitle = event.title,
+            minutesBefore = reminder.minutesBefore,
+            isTask = event.isTask == 1,
+            eventStartTimeMs = effectiveOccurrenceStartMs,
         )
+        val pendingIntent = reminderPendingIntent(reminder.alarmRequestCode, payload)
         if (shouldUseAlarmClock(event.isTask == 1, canScheduleExactAlarms())) {
-            alarmManager.setAlarmClock(
-                AlarmManager.AlarmClockInfo(triggerAtMs, viewReminderPendingIntent(event.id, isTask = event.isTask == 1)),
-                pendingIntent,
-            )
+            scheduleAlarmWithFallback(
+                action = ReminderReceiver.ACTION_SHOW_REMINDER,
+                requestCode = reminder.alarmRequestCode,
+                triggerAtMs = triggerAtMs,
+                payload = payload,
+                pendingIntent = pendingIntent,
+            ) {
+                alarmManager.setAlarmClock(
+                    AlarmManager.AlarmClockInfo(triggerAtMs, viewReminderPendingIntent(event.id, isTask = event.isTask == 1)),
+                    pendingIntent,
+                )
+            }
             return
         }
-        alarmManager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMs, pendingIntent)
+        scheduleAlarmWithFallback(
+            action = ReminderReceiver.ACTION_SHOW_REMINDER,
+            requestCode = reminder.alarmRequestCode,
+            triggerAtMs = triggerAtMs,
+            payload = payload,
+            pendingIntent = pendingIntent,
+        ) { alarmManager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMs, pendingIntent) }
     }
 
     override fun scheduleSnooze(eventId: String, eventTitle: String, alarmRequestCode: Int, triggerAtMs: Long, snoozeMinutes: Int, isTask: Boolean) {
@@ -79,29 +96,42 @@ class ReminderScheduler(private val context: Context) : EventReminderScheduler {
             .cancel(ReminderNotificationActions.notificationId(alarmRequestCode))
         cancelSnoozeAlarms(alarmRequestCode)
         val requestCode = ReminderNotificationActions.snoozeAlarmRequestCode(alarmRequestCode)
-        val pendingIntent = reminderPendingIntent(
-            requestCode = requestCode,
-            payload = ReminderAlarmPayload(
-                eventId = eventId,
-                alarmRequestCode = alarmRequestCode,
-                eventTitle = eventTitle,
-                minutesBefore = snoozeMinutes,
-                isTask = isTask,
-                snoozedUntilMs = triggerAtMs,
-            ),
+        val payload = ReminderAlarmPayload(
+            eventId = eventId,
+            alarmRequestCode = alarmRequestCode,
+            eventTitle = eventTitle,
+            minutesBefore = snoozeMinutes,
+            isTask = isTask,
+            snoozedUntilMs = triggerAtMs,
         )
+        val pendingIntent = reminderPendingIntent(requestCode, payload)
         if (shouldUseAlarmClock(isTask, canScheduleExactAlarms())) {
-            alarmManager.setAlarmClock(
-                AlarmManager.AlarmClockInfo(triggerAtMs, viewReminderPendingIntent(eventId, isTask)),
-                pendingIntent,
-            )
+            scheduleAlarmWithFallback(
+                action = ReminderReceiver.ACTION_SHOW_REMINDER,
+                requestCode = requestCode,
+                triggerAtMs = triggerAtMs,
+                payload = payload,
+                pendingIntent = pendingIntent,
+            ) {
+                alarmManager.setAlarmClock(
+                    AlarmManager.AlarmClockInfo(triggerAtMs, viewReminderPendingIntent(eventId, isTask)),
+                    pendingIntent,
+                )
+            }
             return
         }
-        alarmManager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMs, pendingIntent)
+        scheduleAlarmWithFallback(
+            action = ReminderReceiver.ACTION_SHOW_REMINDER,
+            requestCode = requestCode,
+            triggerAtMs = triggerAtMs,
+            payload = payload,
+            pendingIntent = pendingIntent,
+        ) { alarmManager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMs, pendingIntent) }
     }
 
     override fun cancelReminder(alarmRequestCode: Int) {
         alarmManager.cancel(reminderPendingIntent(alarmRequestCode, payload = ReminderAlarmPayload.EMPTY.copy(alarmRequestCode = alarmRequestCode)))
+        cancelFallbackWork(ReminderReceiver.ACTION_SHOW_REMINDER, alarmRequestCode)
         cancelLiveProgress(alarmRequestCode)
         cancelSnoozeAlarms(alarmRequestCode)
         cancelRepeat(alarmRequestCode)
@@ -348,6 +378,7 @@ class ReminderScheduler(private val context: Context) : EventReminderScheduler {
     fun cancelLiveProgress(alarmRequestCode: Int) {
         ReminderNotificationActions.liveProgressRequestCodes(alarmRequestCode).forEach { requestCode ->
             alarmManager.cancel(liveProgressPendingIntent(requestCode, ReminderAlarmPayload.EMPTY))
+            cancelFallbackWork(ReminderReceiver.ACTION_UPDATE_LIVE_PROGRESS, requestCode)
         }
     }
 
@@ -375,7 +406,15 @@ class ReminderScheduler(private val context: Context) : EventReminderScheduler {
             snoozedUntilMs = snoozedUntilMs,
         )
         val intent = liveProgressIntent(payload, progressOriginMs, readinessRemaining)
-        alarmManager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, nextUpdateAtMs, intent)
+        scheduleAlarmWithFallback(
+            action = ReminderReceiver.ACTION_UPDATE_LIVE_PROGRESS,
+            requestCode = ReminderNotificationActions.notificationId(alarmRequestCode),
+            triggerAtMs = nextUpdateAtMs,
+            payload = payload,
+            pendingIntent = intent,
+            progressOriginMs = progressOriginMs,
+            readinessRemaining = readinessRemaining,
+        ) { alarmManager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, nextUpdateAtMs, intent) }
     }
 
     private fun liveProgressIntent(
@@ -443,25 +482,37 @@ class ReminderScheduler(private val context: Context) : EventReminderScheduler {
         repeatMinutes: Int,
     ) {
         val repeatCode = ReminderNotificationActions.repeatAlarmRequestCode(alarmRequestCode)
-        val pendingIntent = reminderPendingIntent(
-            requestCode = repeatCode,
-            payload = ReminderAlarmPayload(
-                eventId = eventId,
-                alarmRequestCode = alarmRequestCode,
-                eventTitle = eventTitle,
-                minutesBefore = minutesBefore,
-                isTask = isTask,
-                eventStartTimeMs = eventStartTimeMs,
-            ),
+        val payload = ReminderAlarmPayload(
+            eventId = eventId,
+            alarmRequestCode = alarmRequestCode,
+            eventTitle = eventTitle,
+            minutesBefore = minutesBefore,
+            isTask = isTask,
+            eventStartTimeMs = eventStartTimeMs,
         )
+        val pendingIntent = reminderPendingIntent(repeatCode, payload)
         val triggerAtMs = System.currentTimeMillis() + repeatMinutes * 60_000L
         if (shouldUseAlarmClock(isTask, canScheduleExactAlarms())) {
-            alarmManager.setAlarmClock(
-                AlarmManager.AlarmClockInfo(triggerAtMs, viewReminderPendingIntent(eventId, isTask)),
-                pendingIntent,
-            )
+            scheduleAlarmWithFallback(
+                action = ReminderReceiver.ACTION_SHOW_REMINDER,
+                requestCode = repeatCode,
+                triggerAtMs = triggerAtMs,
+                payload = payload,
+                pendingIntent = pendingIntent,
+            ) {
+                alarmManager.setAlarmClock(
+                    AlarmManager.AlarmClockInfo(triggerAtMs, viewReminderPendingIntent(eventId, isTask)),
+                    pendingIntent,
+                )
+            }
         } else {
-            alarmManager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMs, pendingIntent)
+            scheduleAlarmWithFallback(
+                action = ReminderReceiver.ACTION_SHOW_REMINDER,
+                requestCode = repeatCode,
+                triggerAtMs = triggerAtMs,
+                payload = payload,
+                pendingIntent = pendingIntent,
+            ) { alarmManager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMs, pendingIntent) }
         }
     }
 
@@ -471,7 +522,56 @@ class ReminderScheduler(private val context: Context) : EventReminderScheduler {
     fun cancelRepeat(alarmRequestCode: Int) {
         val requestCode = ReminderNotificationActions.repeatAlarmRequestCode(alarmRequestCode)
         alarmManager.cancel(reminderPendingIntent(requestCode, ReminderAlarmPayload.EMPTY.copy(alarmRequestCode = alarmRequestCode)))
+        cancelFallbackWork(ReminderReceiver.ACTION_SHOW_REMINDER, requestCode)
     }
+
+    private fun scheduleAlarmWithFallback(
+        action: String,
+        requestCode: Int,
+        triggerAtMs: Long,
+        payload: ReminderAlarmPayload,
+        pendingIntent: PendingIntent,
+        progressOriginMs: Long? = null,
+        readinessRemaining: Int? = null,
+        scheduleAlarm: () -> Unit,
+    ) {
+        val workName = fallbackWorkName(action, requestCode)
+        val scheduledByAlarmManager = runAlarmScheduleWithFallback(
+            scheduleAlarm = scheduleAlarm,
+            cancelExistingAlarm = { alarmManager.cancel(pendingIntent) },
+            scheduleFallback = {
+                runCatching {
+                    val data = Data.Builder()
+                        .putString(ReminderAlarmFallbackWorker.KEY_ACTION, action)
+                        .putString(ReminderReceiver.EXTRA_EVENT_ID, payload.eventId)
+                        .putInt(ReminderReceiver.EXTRA_ALARM_REQUEST_CODE, payload.alarmRequestCode)
+                        .putInt(ReminderReceiver.EXTRA_MINUTES_BEFORE, payload.minutesBefore)
+                        .putBoolean(ReminderReceiver.EXTRA_IS_TASK, payload.isTask)
+                        .putLong(ReminderReceiver.EXTRA_EVENT_START_TIME_MS, payload.eventStartTimeMs)
+                    payload.eventTitle?.let { data.putString(ReminderReceiver.EXTRA_EVENT_TITLE, it) }
+                    if (payload.snoozedUntilMs > 0L) data.putLong(ReminderReceiver.EXTRA_SNOOZED_UNTIL_MS, payload.snoozedUntilMs)
+                    progressOriginMs?.let { data.putLong(EXTRA_PROGRESS_ORIGIN_MS, it) }
+                    readinessRemaining?.let { data.putInt(EXTRA_READINESS_REMAINING, it) }
+                    val work = OneTimeWorkRequestBuilder<ReminderAlarmFallbackWorker>()
+                        .setInitialDelay((triggerAtMs - System.currentTimeMillis()).coerceAtLeast(0L), TimeUnit.MILLISECONDS)
+                        .setInputData(data.build())
+                        .build()
+                    WorkManager.getInstance(appContext).enqueueUniqueWork(workName, ExistingWorkPolicy.REPLACE, work)
+                }.onFailure { error ->
+                    Log.e(TAG, "Could not queue fallback reminder for requestCode=$requestCode", error)
+                }
+            },
+        )
+        if (scheduledByAlarmManager) cancelFallbackWork(action, requestCode)
+    }
+
+    private fun cancelFallbackWork(action: String, requestCode: Int) {
+        runCatching { WorkManager.getInstance(appContext).cancelUniqueWork(fallbackWorkName(action, requestCode)) }
+            .onFailure { error -> Log.w(TAG, "Could not cancel fallback reminder for requestCode=$requestCode", error) }
+    }
+
+    private fun fallbackWorkName(action: String, requestCode: Int): String =
+        "dotcal_reminder_fallback_${action.substringAfterLast('.')}_$requestCode"
 
     private fun reminderPendingIntent(requestCode: Int, payload: ReminderAlarmPayload): PendingIntent {
         val intent = Intent(appContext, ReminderReceiver::class.java).apply {
@@ -589,6 +689,7 @@ class ReminderScheduler(private val context: Context) : EventReminderScheduler {
                     payload = ReminderAlarmPayload.EMPTY.copy(alarmRequestCode = alarmRequestCode),
                 ),
             )
+            cancelFallbackWork(ReminderReceiver.ACTION_SHOW_REMINDER, requestCode)
         }
     }
 

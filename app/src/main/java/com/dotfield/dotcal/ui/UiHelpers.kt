@@ -22,7 +22,6 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.dp
 import androidx.compose.material3.Switch
@@ -125,7 +124,9 @@ internal fun Modifier.modalOverlayModifier(background: Color): Modifier =
         .pointerInput(Unit) {
             awaitPointerEventScope {
                 while (true) {
-                    awaitPointerEvent(PointerEventPass.Final).changes.forEach { it.consume() }
+                    // Remaining in the hit-test path prevents input from reaching surfaces
+                    // behind the overlay. Observation alone lets child gestures own events.
+                    awaitPointerEvent()
                 }
             }
         }
@@ -184,22 +185,47 @@ internal fun CalendarEvent.localDate(): LocalDate {
     return Instant.ofEpochMilli(startTimeMs).atZone(displayZone()).toLocalDate()
 }
 
-internal fun eventsByVisibleDate(events: List<CalendarEvent>): Map<LocalDate, List<CalendarEvent>> {
+internal fun eventsByVisibleDate(
+    events: List<CalendarEvent>,
+    requestedDates: Collection<LocalDate>? = null,
+): Map<LocalDate, List<CalendarEvent>> {
     val grouped = mutableMapOf<LocalDate, MutableList<CalendarEvent>>()
+    val datesToGroup = requestedDates?.distinct()?.sorted()
     events.forEach { event ->
-        event.visibleDates().forEach { date ->
-            grouped.getOrPut(date) { mutableListOf() }.add(event)
+        if (datesToGroup == null) {
+            event.visibleDates().forEach { date ->
+                grouped.getOrPut(date) { mutableListOf() }.add(event)
+            }
+        } else {
+            val (startDate, endDate) = event.visibleDateBounds()
+            datesToGroup.forEach { date ->
+                if (date in startDate..endDate) {
+                    grouped.getOrPut(date) { mutableListOf() }.add(event)
+                }
+            }
         }
     }
     return grouped
 }
 
+internal fun visibleCalendarDates(
+    month: LocalDate,
+    selectedDate: LocalDate,
+    weekStart: DayOfWeek,
+): Set<LocalDate> = buildSet {
+    for (monthOffset in -1L..1L) {
+        val firstOfMonth = month.plusMonths(monthOffset).withDayOfMonth(1)
+        val daysBeforeGrid = (7 + firstOfMonth.dayOfWeek.value - weekStart.value) % 7
+        val gridStart = firstOfMonth.minusDays(daysBeforeGrid.toLong())
+        repeat(42) { dayOffset -> add(gridStart.plusDays(dayOffset.toLong())) }
+    }
+    val selectedWeekStart = weekTransitionKey(selectedDate, weekStart)
+    for (dayOffset in -7L..13L) add(selectedWeekStart.plusDays(dayOffset))
+}
+
 internal fun CalendarEvent.visibleDates(): List<LocalDate> {
-    val zone = displayZone()
-    val startDate = Instant.ofEpochMilli(startTimeMs).atZone(zone).toLocalDate()
-    val inclusiveEndInstant = (endTimeMs - 1L).coerceAtLeast(startTimeMs)
-    val endDate = Instant.ofEpochMilli(inclusiveEndInstant).atZone(zone).toLocalDate()
-    val dayCount = ChronoUnit.DAYS.between(startDate, endDate).coerceIn(0L, MAX_VISIBLE_EVENT_DAYS - 1L)
+    val (startDate, endDate) = visibleDateBounds()
+    val dayCount = ChronoUnit.DAYS.between(startDate, endDate)
     return List(dayCount.toInt() + 1) { startDate.plusDays(it.toLong()) }
 }
 
@@ -217,7 +243,19 @@ internal fun CalendarEvent.visibleDayPositionLabel(date: LocalDate): String? {
     return "${dayIndex + 1}/${dates.size}"
 }
 
-internal fun CalendarEvent.isMultiDayVisible(): Boolean = visibleDates().size > 1
+internal fun CalendarEvent.isMultiDayVisible(): Boolean {
+    val (startDate, endDate) = visibleDateBounds()
+    return startDate != endDate
+}
+
+private fun CalendarEvent.visibleDateBounds(): Pair<LocalDate, LocalDate> {
+    val zone = displayZone()
+    val startDate = Instant.ofEpochMilli(startTimeMs).atZone(zone).toLocalDate()
+    val inclusiveEndInstant = (endTimeMs - 1L).coerceAtLeast(startTimeMs)
+    val endDate = Instant.ofEpochMilli(inclusiveEndInstant).atZone(zone).toLocalDate()
+    val cappedEndDate = startDate.plusDays(MAX_VISIBLE_EVENT_DAYS - 1L)
+    return startDate to endDate.coerceAtLeast(startDate).coerceAtMost(cappedEndDate)
+}
 
 internal fun CalendarEvent.shouldShowStripTitle(date: LocalDate, segmentDates: List<LocalDate>): Boolean {
     val visibleInSegment = visibleDates().filter { it in segmentDates }

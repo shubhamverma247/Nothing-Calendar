@@ -5,6 +5,7 @@ import androidx.compose.ui.unit.dp
 import com.dotfield.dotcal.data.CalendarEvent
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.LocalDate
 import java.time.LocalTime
@@ -202,6 +203,34 @@ class CalendarLayoutConstraintTest {
 
         assertEquals(listOf(multiDay, firstSingle, secondSingle), slots[busyDay])
         assertEquals(multiDay, slots[nextDay]?.get(0))
+    }
+
+    @Test
+    fun monthEventSlotsResolveVisibleDatesOncePerEvent() {
+        val weekDays = (0L..6L).map { LocalDate.of(2026, 10, 12).plusDays(it) }
+        val startDay = LocalDate.of(2026, 10, 13)
+        val event = testEvent(
+            id = "cached-multiday",
+            title = "Cached",
+            start = startDay.atStartOfDay().toInstant(ZoneOffset.UTC).toEpochMilli(),
+            end = startDay.plusDays(4).atStartOfDay().toInstant(ZoneOffset.UTC).toEpochMilli(),
+            isAllDay = 1,
+            source = "GOOGLE",
+        )
+        var resolutionCount = 0
+
+        val slots = monthEventSlotsByDate(
+            weekDates = weekDays,
+            eventsByDate = weekDays.associateWith { date -> if (date in startDay..startDay.plusDays(3)) listOf(event) else emptyList() },
+            visibleSlotCount = 2,
+            visibleDatesForEvent = { candidate ->
+                resolutionCount++
+                candidate.visibleDates()
+            },
+        )
+
+        assertEquals(1, resolutionCount)
+        assertTrue(weekDays.filter { it in startDay..startDay.plusDays(3) }.all { slots[it]?.firstOrNull() == event })
     }
 
     @Test
