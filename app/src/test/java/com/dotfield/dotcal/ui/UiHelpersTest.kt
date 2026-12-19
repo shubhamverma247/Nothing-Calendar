@@ -38,6 +38,20 @@ class UiHelpersTest {
     }
 
     @Test
+    fun eventDetailDateBadgeUsesDayAndShortMonth() {
+        val zone = ZoneId.systemDefault()
+        val date = LocalDate.of(2026, 12, 30)
+        val event = allDayEvent(
+            date.atStartOfDay(zone).toInstant().toEpochMilli(),
+            date.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli(),
+            zone.id,
+            "LOCAL",
+        )
+
+        assertEquals("30" to "Dec", event.detailDateBadge())
+    }
+
+    @Test
     fun longEventDateRangeKeepsExistingCapAndMultiDayClassification() {
         val zone = ZoneId.of("UTC")
         val startDate = LocalDate.of(2026, 1, 1)

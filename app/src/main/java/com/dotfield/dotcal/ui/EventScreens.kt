@@ -71,6 +71,7 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
@@ -103,6 +104,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Article
 import androidx.compose.material.icons.filled.AccessTime
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Check
@@ -116,8 +118,11 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.Photo
+import androidx.compose.material.icons.filled.Repeat
 import androidx.compose.material.icons.filled.Settings as SettingsGearIcon
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.Button
@@ -203,6 +208,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.res.pluralStringResource
@@ -310,9 +316,9 @@ internal fun EventDetailScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(56.dp)
+                    .height(48.dp)
                     .background(palette.topBarSurface)
-                    .padding(horizontal = 4.dp),
+                    .padding(horizontal = 0.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 IconButton(onClick = onBack, modifier = Modifier.size(48.dp)) {
@@ -324,7 +330,7 @@ internal fun EventDetailScreen(
                     color = palette.primaryText,
                     fontFamily = LocalHeadingFont.current,
                     fontWeight = FontWeight.SemiBold,
-                    fontSize = 16.sp,
+                    fontSize = 14.sp,
                     textAlign = TextAlign.Center,
                     maxLines = 1,
                 )
@@ -350,7 +356,7 @@ internal fun EventDetailScreen(
                 modifier = Modifier
                     .fillMaxSize()
                     .background(palette.background),
-                contentPadding = PaddingValues(start = 22.dp, end = 22.dp, top = 26.dp, bottom = 28.dp),
+                contentPadding = PaddingValues(start = 8.dp, end = 8.dp, top = 14.dp, bottom = 28.dp),
             ) {
                 item {
                     Text(
@@ -358,121 +364,56 @@ internal fun EventDetailScreen(
                         color = palette.primaryText,
                         fontFamily = LocalHeadingFont.current,
                         fontWeight = FontWeight.SemiBold,
-                        fontSize = 32.sp,
-                        lineHeight = 38.sp,
+                        fontSize = 25.sp,
+                        lineHeight = 31.sp,
                     )
-                    Spacer(modifier = Modifier.height(16.dp))
+                    Spacer(modifier = Modifier.height(12.dp))
                 }
                 item {
-                    DetailSection(label = stringResource(R.string.event_section_time), palette = palette) {
-                        if (event.isAllDay == 1) {
-                            Text(
-                                stringResource(R.string.event_all_day),
-                                color = palette.primaryText,
-                                fontSize = 16.sp,
-                                lineHeight = 23.sp,
-                            )
-                        } else {
-                            Text(event.detailDateLine(), color = palette.primaryText, fontSize = 16.sp, lineHeight = 23.sp)
-                            Spacer(modifier = Modifier.height(6.dp))
-                            Text(event.detailTimeLine(), color = palette.primaryText, fontSize = 16.sp, lineHeight = 23.sp)
+                    val (day, month) = remember(event.startTimeMs) { event.detailDateBadge() }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .size(width = 42.dp, height = 48.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(palette.eventCardSurface)
+                                .border(1.dp, palette.eventCardBorder, RoundedCornerShape(8.dp)),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center,
+                        ) {
+                            Text(day, color = palette.primaryText, fontSize = 16.sp, lineHeight = 18.sp)
+                            Text(month, color = palette.secondaryText, fontSize = 10.sp, lineHeight = 12.sp)
                         }
-                        event.recurrenceDetailLabel()?.let { label ->
-                            Spacer(modifier = Modifier.height(6.dp))
-                            Text(label, color = palette.secondaryText, fontSize = 14.sp, lineHeight = 20.sp)
+                        Spacer(modifier = Modifier.width(20.dp))
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            if (event.isAllDay == 1) {
+                                Text(stringResource(R.string.event_all_day), color = palette.primaryText, fontSize = 14.sp)
+                            } else {
+                                Text(event.detailDateLine(), color = palette.primaryText, fontWeight = FontWeight.Medium, fontSize = 14.sp)
+                                Text(event.detailTimeLine(), color = palette.primaryText, fontWeight = FontWeight.Medium, fontSize = 14.sp)
+                            }
+                            event.recurrenceDetailLabel()?.let { label ->
+                                Text(label, color = palette.secondaryText, fontSize = 12.sp)
+                            }
                         }
                     }
                 }
+                item { DetailDivider(palette) }
                 if (isCountdownPinned) {
                     item {
-                        DetailDivider(palette)
-                        DetailSection(label = stringResource(R.string.event_section_countdown), palette = palette) {
+                        DetailSection(label = stringResource(R.string.event_section_countdown), palette = palette, icon = Icons.Default.AutoAwesome) {
                             CountdownDetailCard(event = event, palette = palette, onShare = onShareCountdownImage)
                         }
-                    }
-                }
-                if (event.location.isNotBlank()) {
-                    item {
                         DetailDivider(palette)
-                        DetailSection(label = stringResource(R.string.event_section_location), palette = palette) {
-                            Text(
-                                event.location,
-                                color = palette.accent,
-                                fontSize = 16.sp,
-                                lineHeight = 23.sp,
-                                textDecoration = TextDecoration.Underline,
-                                modifier = Modifier.clickable {
-                                    if (!openEventLocationNavigation(context, event.location)) {
-                                        showDotCalToast(context, palette, R.string.toast_map_unavailable)
-                                    }
-                                },
-                            )
-                        }
-                    }
-                }
-                if (reminders.isNotEmpty()) {
-                    item {
-                        DetailDivider(palette)
-                        DetailSection(label = stringResource(R.string.event_section_reminder), palette = palette) {
-                            Text(
-                                remindersDetailLine(reminders),
-                                color = palette.primaryText,
-                                fontSize = 16.sp,
-                                lineHeight = 23.sp,
-                            )
-                        }
-                    }
-                }
-                if (!isReadOnly || readinessItems.isNotEmpty()) {
-                    item {
-                        DetailDivider(palette)
-                        DetailSection(label = stringResource(R.string.event_section_preparation), palette = palette) {
-                            EventReadinessSummary(
-                                items = readinessItems,
-                                attachedFileCount = fileAttachments.size,
-                                palette = palette,
-                            )
-                        }
-                    }
-                    lazyItems(readinessItems, key = { item -> "readiness-${item.id}" }) { item ->
-                        EventReadinessRow(
-                            item = item,
-                            palette = palette,
-                            canEdit = !isReadOnly,
-                            showDivider = item != readinessItems.lastOrNull(),
-                            onEdit = {
-                                readinessEditorItem = item
-                                showReadinessEditor = true
-                            },
-                            onToggle = {
-                                onSetReadinessItemCompleted(item.id, !item.isCompleted)
-                            },
-                            onRemove = { onRemoveReadinessItem(item.id) },
-                        )
-                    }
-                    if (!isReadOnly) {
-                        item {
-                            EventReadinessAddAction(
-                                palette = palette,
-                                onClick = {
-                                    readinessEditorItem = null
-                                    showReadinessEditor = true
-                                },
-                            )
-                        }
-                    }
-                }
-                if (providerMeetingMetadata?.hasMeaningfulMeetingDetails() == true) {
-                    item {
-                        DetailDivider(palette)
-                        DetailSection(label = stringResource(R.string.event_section_meeting), palette = palette) {
-                            ProviderMeetingMetadataContent(metadata = providerMeetingMetadata, palette = palette)
-                        }
                     }
                 }
                 item {
-                    DetailDivider(palette)
-                    DetailSection(label = stringResource(R.string.event_section_calendar), palette = palette) {
+                    EventDetailRow(icon = Icons.Default.CalendarMonth, label = stringResource(R.string.event_section_calendar), palette = palette) {
                         val calendarDotColor = remember(account?.color) {
                             account?.color?.let { Color(parseColor(it)) } ?: palette.accent
                         }
@@ -483,30 +424,134 @@ internal fun EventDetailScreen(
                                     .clip(CircleShape)
                                     .background(calendarDotColor),
                             )
-                            Spacer(modifier = Modifier.width(10.dp))
-                            Text(account?.displayName ?: event.accountId, color = palette.primaryText, fontSize = 16.sp, lineHeight = 23.sp)
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(account?.displayName ?: event.accountId, color = palette.primaryText, fontSize = 13.sp, maxLines = 1)
+                        }
+                    }
+                    DetailDivider(palette)
+                }
+                if (event.location.isNotBlank()) {
+                    item {
+                        EventDetailRow(
+                            icon = Icons.Default.LocationOn,
+                            label = stringResource(R.string.event_section_location),
+                            palette = palette,
+                        ) {
+                            Text(
+                                event.location,
+                                color = palette.accent,
+                                fontSize = 13.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                textDecoration = TextDecoration.Underline,
+                                modifier = Modifier.clickable {
+                                    if (!openEventLocationNavigation(context, event.location)) {
+                                        showDotCalToast(context, palette, R.string.toast_map_unavailable)
+                                    }
+                                },
+                            )
+                        }
+                        DetailDivider(palette)
+                    }
+                }
+                if (reminders.isNotEmpty()) {
+                    item {
+                        EventDetailRow(
+                            icon = Icons.Default.Notifications,
+                            label = stringResource(R.string.event_section_reminder),
+                            palette = palette,
+                        ) {
+                            Text(
+                                remindersDetailLine(reminders),
+                                color = palette.primaryText,
+                                fontSize = 13.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        DetailDivider(palette)
+                    }
+                }
+                if (providerMeetingMetadata?.hasMeaningfulMeetingDetails() == true) {
+                    item {
+                        DetailDivider(palette)
+                        DetailSection(label = stringResource(R.string.event_section_meeting), palette = palette, icon = Icons.AutoMirrored.Filled.Article) {
+                            ProviderMeetingMetadataContent(metadata = providerMeetingMetadata, palette = palette)
                         }
                     }
                 }
                 if (event.description.isNotBlank()) {
                     item {
-                        DetailDivider(palette)
-                        DetailSection(label = stringResource(R.string.event_section_description), palette = palette) {
+                        EventDetailRow(icon = Icons.Default.Description, label = stringResource(R.string.event_section_description), palette = palette) {
                             SelectionContainer {
                                 Text(
                                     event.description,
                                     color = palette.primaryText,
-                                    fontSize = 16.sp,
-                                    lineHeight = 23.sp,
+                                    fontSize = 13.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                        DetailDivider(palette)
+                    }
+                }
+                if (!isReadOnly || readinessItems.isNotEmpty()) {
+                    item {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(palette.eventCardSurface)
+                                .border(1.dp, palette.eventCardBorder.copy(alpha = 0.72f), RoundedCornerShape(10.dp))
+                                .padding(horizontal = 12.dp, vertical = 12.dp),
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Default.Edit, contentDescription = null, tint = palette.secondaryText, modifier = Modifier.size(17.dp))
+                                Spacer(modifier = Modifier.width(9.dp))
+                                Text(
+                                    stringResource(R.string.event_section_preparation),
+                                    color = palette.secondaryText,
+                                    fontWeight = FontWeight.Medium,
+                                    fontSize = 12.sp,
+                                    letterSpacing = 0.35.sp,
+                                )
+                            }
+                            Spacer(modifier = Modifier.height(10.dp))
+                            EventReadinessSummary(items = readinessItems, attachedFileCount = fileAttachments.size, palette = palette)
+                            readinessItems.forEachIndexed { index, readinessItem ->
+                                EventReadinessRow(
+                                    item = readinessItem,
+                                    palette = palette,
+                                    canEdit = !isReadOnly,
+                                    showDivider = index < readinessItems.lastIndex,
+                                    onEdit = {
+                                        readinessEditorItem = readinessItem
+                                        showReadinessEditor = true
+                                    },
+                                    onToggle = {
+                                        onSetReadinessItemCompleted(readinessItem.id, !readinessItem.isCompleted)
+                                    },
+                                    onRemove = { onRemoveReadinessItem(readinessItem.id) },
+                                )
+                            }
+                            if (!isReadOnly) {
+                                EventReadinessAddAction(
+                                    palette = palette,
+                                    onClick = {
+                                        readinessEditorItem = null
+                                        showReadinessEditor = true
+                                    },
                                 )
                             }
                         }
                     }
+                    item { DetailDivider(palette) }
                 }
                 if (imageUris.isNotEmpty()) {
                     item {
                         DetailDivider(palette)
-                        DetailSection(label = stringResource(R.string.event_section_images), palette = palette) {
+                        DetailSection(label = stringResource(R.string.event_section_images), palette = palette, icon = Icons.Default.Photo) {
                             LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                                 lazyItems(imageUris.take(5), key = { it }) { uri ->
                                     DetailImageThumb(uri = uri, palette = palette, onClick = { previewImageUri = uri })
@@ -518,7 +563,7 @@ internal fun EventDetailScreen(
                 event.voiceNotePath?.takeIf { it.isNotBlank() }?.let { path ->
                     item {
                         DetailDivider(palette)
-                        DetailSection(label = stringResource(R.string.event_section_voice_note), palette = palette) {
+                        DetailSection(label = stringResource(R.string.event_section_voice_note), palette = palette, icon = Icons.Default.Mic) {
                             DetailVoiceNotePlayer(path = path, palette = palette)
                         }
                     }
@@ -526,7 +571,7 @@ internal fun EventDetailScreen(
                 if (fileAttachments.isNotEmpty()) {
                     item {
                         DetailDivider(palette)
-                        DetailSection(label = stringResource(R.string.event_section_files), palette = palette) {
+                        DetailSection(label = stringResource(R.string.event_section_files), palette = palette, icon = Icons.Default.AttachFile) {
                             FileAttachmentList(
                                 attachments = fileAttachments,
                                 palette = palette,
@@ -849,24 +894,66 @@ private fun Int.providerAttendeeRelationshipLabel(): String? {
 }
 
 @Composable
-internal fun DetailSection(label: String, palette: DotCalPalette, content: @Composable () -> Unit) {
-    Column(modifier = Modifier.fillMaxWidth().padding(vertical = 18.dp)) {
-        Text(
-            label,
-            color = palette.secondaryText,
-            fontWeight = FontWeight.Medium,
-            fontSize = 12.sp,
-            letterSpacing = 0.35.sp,
-            maxLines = 1,
-        )
+internal fun DetailSection(
+    label: String,
+    palette: DotCalPalette,
+    icon: ImageVector? = null,
+    content: @Composable () -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .background(palette.eventCardSurface)
+            .border(1.dp, palette.eventCardBorder.copy(alpha = 0.72f), RoundedCornerShape(10.dp))
+            .padding(horizontal = 12.dp, vertical = 12.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            icon?.let {
+                Icon(it, contentDescription = null, tint = palette.secondaryText, modifier = Modifier.size(17.dp))
+                Spacer(modifier = Modifier.width(9.dp))
+            }
+            Text(
+                label,
+                color = palette.secondaryText,
+                fontWeight = FontWeight.Medium,
+                fontSize = 12.sp,
+                letterSpacing = 0.35.sp,
+                maxLines = 1,
+            )
+        }
         Spacer(modifier = Modifier.height(10.dp))
         content()
     }
 }
 
 @Composable
+private fun EventDetailRow(
+    icon: ImageVector,
+    label: String,
+    palette: DotCalPalette,
+    trailing: @Composable RowScope.() -> Unit = {},
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .background(palette.eventCardSurface)
+            .border(1.dp, palette.eventCardBorder.copy(alpha = 0.72f), RoundedCornerShape(10.dp))
+            .heightIn(min = 48.dp)
+            .padding(horizontal = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(icon, contentDescription = null, tint = palette.secondaryText, modifier = Modifier.size(18.dp))
+        Spacer(modifier = Modifier.width(14.dp))
+        Text(label, color = palette.primaryText, fontSize = 13.sp, modifier = Modifier.weight(1f))
+        trailing()
+    }
+}
+
+@Composable
 internal fun DetailDivider(palette: DotCalPalette) {
-    Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(palette.line))
+    Spacer(modifier = Modifier.height(10.dp))
 }
 
 @Composable
@@ -1068,6 +1155,8 @@ private fun ImageAttachmentSection(
             verticalAlignment = Alignment.Top,
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Default.Photo, contentDescription = null, tint = palette.secondaryText, modifier = Modifier.size(18.dp))
+                Spacer(modifier = Modifier.width(10.dp))
                 Text(stringResource(R.string.event_images), color = palette.primaryText, fontFamily = mono, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
                 if (!isPro) {
                     Spacer(modifier = Modifier.width(8.dp))
@@ -1156,6 +1245,8 @@ private fun FileAttachmentSection(
             verticalAlignment = Alignment.Top,
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Default.AttachFile, contentDescription = null, tint = palette.secondaryText, modifier = Modifier.size(18.dp))
+                Spacer(modifier = Modifier.width(10.dp))
                 Text(stringResource(R.string.event_files), color = palette.primaryText, fontFamily = mono, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
                 if (!isPro) {
                     Spacer(modifier = Modifier.width(8.dp))
@@ -1358,6 +1449,8 @@ private fun VoiceNoteEditorSection(
 
     Column(modifier = Modifier.fillMaxWidth()) {
         Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Default.Mic, contentDescription = null, tint = palette.secondaryText, modifier = Modifier.size(18.dp))
+            Spacer(modifier = Modifier.width(10.dp))
             Text(stringResource(R.string.event_voice_note), color = palette.primaryText, fontFamily = mono, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
             if (!isPro) {
                 Spacer(modifier = Modifier.width(8.dp))
@@ -1551,6 +1644,202 @@ private fun MicGlyph(tint: Color) {
     }
 }
 
+internal enum class EventEditorCoreField {
+    Starts,
+    Ends,
+    AllDay,
+    Repeat,
+    ApplyTo,
+}
+
+internal fun eventEditorCoreFields(canChooseRecurrenceScope: Boolean): List<EventEditorCoreField> = buildList {
+    add(EventEditorCoreField.Starts)
+    add(EventEditorCoreField.Ends)
+    add(EventEditorCoreField.AllDay)
+    add(EventEditorCoreField.Repeat)
+    if (canChooseRecurrenceScope) add(EventEditorCoreField.ApplyTo)
+}
+
+internal fun eventTitleKeyboardOptions() = KeyboardOptions(
+    capitalization = KeyboardCapitalization.Words,
+    imeAction = ImeAction.Next,
+)
+
+@Composable
+private fun EventEditorGroupCard(
+    palette: DotCalPalette,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .background(palette.eventCardSurface)
+            .border(1.dp, palette.eventCardBorder.copy(alpha = 0.72f), RoundedCornerShape(10.dp))
+            .padding(horizontal = 12.dp),
+        content = content,
+    )
+}
+
+@Composable
+private fun EventEditorToggleRow(
+    title: String,
+    icon: ImageVector,
+    checked: Boolean,
+    palette: DotCalPalette,
+    showDivider: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .then(
+                if (showDivider) {
+                    Modifier.drawBehind {
+                        drawLine(
+                            palette.line.copy(alpha = 0.55f),
+                            Offset(0f, size.height),
+                            Offset(size.width, size.height),
+                            strokeWidth = 1.dp.toPx(),
+                        )
+                    }
+                } else {
+                    Modifier
+                },
+            ),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(icon, contentDescription = null, tint = palette.secondaryText, modifier = Modifier.size(18.dp))
+        Spacer(Modifier.width(12.dp))
+        Text(title, color = palette.primaryText, fontSize = 15.sp, modifier = Modifier.weight(1f))
+        DotCalSwitch(checked = checked, palette = palette, onCheckedChange = onCheckedChange)
+    }
+}
+
+@Composable
+private fun EventEditorDateRow(
+    title: String,
+    date: LocalDate,
+    time: LocalTime,
+    allDay: Boolean,
+    use24HourFormat: Boolean,
+    palette: DotCalPalette,
+    onClick: () -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+            .drawBehind {
+                drawLine(palette.line.copy(alpha = 0.55f), Offset(0f, size.height), Offset(size.width, size.height), 1.dp.toPx())
+            },
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(title, color = palette.primaryText, fontSize = 14.sp, modifier = Modifier.weight(1f))
+        val dateFormatter = localizedFormatter("EEE, MMM d")
+        val labels = if (allDay) listOf(date.format(dateFormatter)) else listOf(
+            date.format(dateFormatter), time.format(if (use24HourFormat) timeFormatter else editorTimeFormatter),
+        )
+        labels.forEach { label ->
+            Box(
+                modifier = Modifier.heightIn(min = 48.dp).clickable(onClick = onClick),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    label, color = palette.primaryText, fontSize = 13.sp,
+                    modifier = Modifier.clip(RoundedCornerShape(20.dp)).background(palette.line.copy(alpha = 0.45f))
+                        .padding(horizontal = 10.dp, vertical = 5.dp),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun EventEditorAttachmentButton(
+    label: String,
+    icon: ImageVector,
+    palette: DotCalPalette,
+    modifier: Modifier = Modifier,
+    proBadge: Boolean = false,
+    enabled: Boolean = true,
+    onClick: () -> Unit,
+) {
+    Row(
+        modifier = modifier.heightIn(min = 48.dp).clip(RoundedCornerShape(8.dp))
+            .border(1.dp, palette.eventCardBorder, RoundedCornerShape(8.dp))
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick).padding(horizontal = 8.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.Center,
+    ) {
+        Icon(icon, contentDescription = null, tint = palette.secondaryText, modifier = Modifier.size(16.dp))
+        Spacer(Modifier.width(6.dp))
+        Text(label, color = if (!enabled) palette.disabledText else palette.primaryText, fontSize = 12.sp)
+        if (proBadge) {
+            Spacer(Modifier.width(4.dp))
+            Text(
+                stringResource(R.string.pro_feature_tag),
+                color = palette.accent,
+                fontSize = 8.sp,
+                maxLines = 1,
+            )
+        }
+    }
+}
+
+@Composable
+private fun EventEditorTextRow(
+    value: String,
+    onValueChange: (String) -> Unit,
+    placeholder: String,
+    icon: ImageVector,
+    palette: DotCalPalette,
+    singleLine: Boolean,
+    showDivider: Boolean,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = if (singleLine) 56.dp else 76.dp)
+            .then(
+                if (showDivider) {
+                    Modifier.drawBehind {
+                        drawLine(
+                            palette.line.copy(alpha = 0.55f),
+                            Offset(0f, size.height),
+                            Offset(size.width, size.height),
+                            strokeWidth = 1.dp.toPx(),
+                        )
+                    }
+                } else {
+                    Modifier
+                },
+            )
+            .padding(vertical = 12.dp),
+        verticalAlignment = if (singleLine) Alignment.CenterVertically else Alignment.Top,
+    ) {
+        Icon(icon, contentDescription = null, tint = palette.secondaryText, modifier = Modifier.padding(top = if (singleLine) 0.dp else 2.dp).size(18.dp))
+        Spacer(Modifier.width(12.dp))
+        BasicTextField(
+            value = value,
+            onValueChange = onValueChange,
+            modifier = Modifier.weight(1f),
+            textStyle = TextStyle(color = palette.primaryText, fontFamily = mono, fontSize = 15.sp),
+            cursorBrush = SolidColor(palette.accent),
+            singleLine = singleLine,
+            minLines = if (singleLine) 1 else 2,
+            decorationBox = { innerTextField ->
+                Box {
+                    if (value.isBlank()) {
+                        Text(placeholder, color = palette.secondaryText, fontFamily = mono, fontSize = 15.sp)
+                    }
+                    innerTextField()
+                }
+            },
+        )
+    }
+}
+
 @Composable
 internal fun EventEditorScreen(
     event: CalendarEvent?,
@@ -1658,6 +1947,7 @@ internal fun EventEditorScreen(
     var submitted by remember { mutableStateOf(false) }
     var showSaveTemplateDialog by remember { mutableStateOf(false) }
     var showEditorMenu by remember { mutableStateOf(false) }
+    var showVoiceEditor by remember(editorStateKey) { mutableStateOf(false) }
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
     val context = LocalContext.current
@@ -1830,7 +2120,7 @@ internal fun EventEditorScreen(
                 modifier = Modifier.weight(1f),
             )
             IconButton(onClick = { trySave() }, modifier = Modifier.size(48.dp)) {
-                Icon(Icons.Default.Check, contentDescription = "Save event", tint = palette.primaryText)
+                Icon(Icons.Default.Check, contentDescription = "Save event", tint = palette.accent)
             }
             // "Save as template" lives in an overflow menu, and only when editing an
             // existing event (the Add screen stays clean per design).
@@ -1881,9 +2171,8 @@ internal fun EventEditorScreen(
                 // Keeps the bottom of the form — including the conflict warning under Starts/Ends —
                 // above the soft keyboard instead of behind it.
                 .imePadding()
-                .padding(20.dp),
+                .padding(horizontal = 16.dp, vertical = 12.dp),
         ) {
-            Spacer(modifier = Modifier.height(16.dp))
             val selectedAccount = writableAccounts.firstOrNull { it.id == selectedAccountId }
             CalendarFieldPill(
                 account = selectedAccount,
@@ -1913,7 +2202,9 @@ internal fun EventEditorScreen(
                 },
                 leadingIcon = { Icon(Icons.AutoMirrored.Filled.Article, contentDescription = null, tint = palette.secondaryText) },
                 colors = dotCalTextFieldColors(palette),
-                textStyle = TextStyle(color = palette.primaryText, fontFamily = mono),
+                textStyle = TextStyle(color = palette.primaryText, fontFamily = FontFamily.Default, fontWeight = FontWeight.SemiBold),
+                keyboardOptions = eventTitleKeyboardOptions(),
+                shape = RoundedCornerShape(8.dp),
                 singleLine = true,
             )
             if (submitted && title.isBlank()) {
@@ -1924,207 +2215,81 @@ internal fun EventEditorScreen(
                     fontSize = 12.sp,
                 )
             }
-            Spacer(modifier = Modifier.height(10.dp))
-            OutlinedTextField(
-                value = location,
-                onValueChange = { location = it },
-                modifier = Modifier.fillMaxWidth(),
-                placeholder = {
-                    Text(
-                        stringResource(R.string.event_location_placeholder),
-                        fontFamily = mono,
-                        color = palette.secondaryText,
-                    )
-                },
-                leadingIcon = { Icon(Icons.Default.LocationOn, contentDescription = null, tint = palette.secondaryText) },
-                colors = dotCalTextFieldColors(palette),
-                textStyle = TextStyle(color = palette.primaryText, fontFamily = mono),
-                singleLine = true,
-            )
-            Spacer(modifier = Modifier.height(10.dp))
-            OutlinedTextField(
-                value = description,
-                onValueChange = { description = it },
-                modifier = Modifier.fillMaxWidth(),
-                placeholder = {
-                    Text(
-                        stringResource(R.string.event_description_placeholder),
-                        fontFamily = mono,
-                        color = palette.secondaryText,
-                    )
-                },
-                leadingIcon = { Icon(Icons.Default.Description, contentDescription = null, tint = palette.secondaryText) },
-                colors = dotCalTextFieldColors(palette),
-                textStyle = TextStyle(color = palette.primaryText, fontFamily = mono),
-                minLines = 2,
-            )
-            Spacer(modifier = Modifier.height(16.dp))
-            ImageAttachmentSection(
-                imageUris = imageUris,
-                palette = palette,
-                isPro = isPro,
-                onAddImage = {
-                    clearEditorFocus()
-                    if (!isPro) {
-                        onRequestPro()
-                        return@ImageAttachmentSection
-                    }
-                    val availableSlots = (5 - imageUris.size).coerceAtLeast(0)
-                    if (availableSlots > 0) {
-                        imagePicker.launch(
-                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+            Spacer(modifier = Modifier.height(12.dp))
+            val coreFields = eventEditorCoreFields(canChooseRecurrenceScope)
+            EventEditorGroupCard(palette) {
+                coreFields.forEachIndexed { index, field ->
+                    val showDivider = index < coreFields.lastIndex
+                    when (field) {
+                        EventEditorCoreField.Starts -> EventEditorDateRow(
+                            title = stringResource(R.string.event_starts),
+                            date = startDate, time = startTime, allDay = allDay,
+                            use24HourFormat = use24HourFormat,
+                            palette = palette,
+                            onClick = {
+                                clearEditorFocus()
+                                dateTimePicker = DateTimeField.Start
+                            },
+                        )
+                        EventEditorCoreField.Ends -> EventEditorDateRow(
+                            title = stringResource(R.string.event_ends),
+                            date = endDate, time = endTime, allDay = allDay,
+                            use24HourFormat = use24HourFormat,
+                            palette = palette,
+                            onClick = {
+                                clearEditorFocus()
+                                dateTimePicker = DateTimeField.End
+                            },
+                        )
+                        EventEditorCoreField.AllDay -> EventEditorToggleRow(
+                            title = stringResource(R.string.event_all_day),
+                            icon = Icons.Default.CalendarMonth,
+                            checked = allDay,
+                            palette = palette,
+                            showDivider = showDivider,
+                            onCheckedChange = {
+                                clearEditorFocus()
+                                allDay = it
+                            },
+                        )
+                        EventEditorCoreField.Repeat -> EditorValueRow(
+                            title = stringResource(R.string.event_repeat),
+                            value = if (recurringEditScope == RecurringEditScope.ThisEvent) {
+                                stringResource(R.string.event_repeat_none)
+                            } else {
+                                repeatRowLabel(recurrenceRule)
+                            },
+                            palette = palette,
+                            enabled = recurringEditScope != RecurringEditScope.ThisEvent,
+                            leadingIcon = Icons.Default.Repeat,
+                            showDivider = showDivider,
+                            compact = true,
+                            onClick = {
+                                clearEditorFocus()
+                                showRepeatPicker = true
+                            },
+                        )
+                        EventEditorCoreField.ApplyTo -> EditorValueRow(
+                            title = stringResource(R.string.event_apply_to),
+                            value = recurringEditScope.label(),
+                            palette = palette,
+                            leadingIcon = Icons.Default.Edit,
+                            showDivider = showDivider,
+                            compact = true,
+                            onClick = {
+                                clearEditorFocus()
+                                showApplyScopePicker = true
+                            },
                         )
                     }
-                },
-                onRemoveImage = { uri -> imageUris = imageUris.filterNot { it == uri } },
-            )
-            Spacer(modifier = Modifier.height(16.dp))
-            FileAttachmentSection(
-                attachments = fileAttachments,
-                palette = palette,
-                isPro = isPro,
-                onAddFile = {
-                    clearEditorFocus()
-                    if (!isPro) {
-                        onRequestPro()
-                        return@FileAttachmentSection
-                    }
-                    if (fileAttachments.size < 5) {
-                        filePicker.launch(arrayOf("application/pdf"))
-                    }
-                },
-                onOpen = onOpenFileAttachment,
-                onRemove = { attachment ->
-                    fileAttachments = fileAttachments.filterNot { it.id == attachment.id }
-                    if (attachment.id !in initialFileAttachmentIds) {
-                        onDiscardFileAttachment(attachment)
-                    }
-                },
-            )
-            Spacer(modifier = Modifier.height(16.dp))
-            if (hasMicrophoneHardware || !voiceNotePath.isNullOrBlank()) {
-                VoiceNoteEditorSection(
-                    eventId = draftEventId,
-                    voiceNotePath = voiceNotePath,
-                    palette = palette,
-                    isPro = isPro,
-                    canRecordVoiceNote = hasMicrophoneHardware,
-                    onRequestPro = onRequestPro,
-                    onVoiceNoteChanged = { voiceNotePath = it },
-                )
-                Spacer(modifier = Modifier.height(12.dp))
-            }
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(48.dp)
-                    .drawBehind {
-                        drawLine(palette.line.copy(alpha = 0.55f), Offset(0f, size.height), Offset(size.width, size.height), strokeWidth = 1.dp.toPx())
-                    },
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                    Icon(Icons.Default.Edit, contentDescription = null, tint = palette.secondaryText, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(10.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(stringResource(R.string.event_pencil_in), color = palette.primaryText, fontFamily = mono, fontSize = 14.sp)
-                        Text(stringResource(R.string.event_pencil_in_subtitle), color = palette.secondaryText, fontFamily = mono, fontSize = 11.sp)
-                    }
                 }
-                DotCalSwitch(
-                    checked = isGhost,
-                    palette = palette,
-                    onCheckedChange = { checked ->
-                        clearEditorFocus()
-                        if (!isPro) {
-                            onRequestPro()
-                        } else {
-                            isGhost = checked
-                        }
-                    },
-                )
             }
-            Spacer(modifier = Modifier.height(12.dp))
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(48.dp)
-                    .drawBehind {
-                        drawLine(palette.line.copy(alpha = 0.55f), Offset(0f, size.height), Offset(size.width, size.height), strokeWidth = 1.dp.toPx())
-                    },
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Text(stringResource(R.string.event_all_day), color = palette.primaryText, fontFamily = mono, fontSize = 14.sp)
-                DotCalSwitch(
-                    checked = allDay,
-                    palette = palette,
-                    onCheckedChange = {
-                        clearEditorFocus()
-                        allDay = it
-                    },
-                )
-            }
-            EditorValueRow(
-                title = stringResource(R.string.event_starts),
-                value = if (allDay) startDate.format(editorDateFormatter) else dateTimeLabel(startDate, startTime),
-                palette = palette,
-                onClick = {
-                    clearEditorFocus()
-                    dateTimePicker = DateTimeField.Start
-                },
-            )
-            EditorValueRow(
-                title = stringResource(R.string.event_ends),
-                value = if (allDay) endDate.format(editorDateFormatter) else dateTimeLabel(endDate, endTime),
-                palette = palette,
-                onClick = {
-                    clearEditorFocus()
-                    dateTimePicker = DateTimeField.End
-                },
-            )
             ConflictWarningSection(
                 conflicts = conflictWarnings,
                 currentIsGhost = isGhost,
                 use24HourFormat = use24HourFormat,
                 palette = palette,
             )
-            Spacer(modifier = Modifier.height(12.dp))
-            EditorValueRow(
-                title = stringResource(R.string.event_reminder),
-                value = reminderMinutesSummary(reminderMinutesList),
-                palette = palette,
-                onClick = {
-                    clearEditorFocus()
-                    showReminderPicker = true
-                },
-            )
-            EditorValueRow(
-                title = stringResource(R.string.event_repeat),
-                value = if (recurringEditScope == RecurringEditScope.ThisEvent) {
-                    stringResource(R.string.event_repeat_none)
-                } else {
-                    repeatRowLabel(recurrenceRule)
-                },
-                palette = palette,
-                onClick = {
-                    clearEditorFocus()
-                    showRepeatPicker = true
-                },
-                enabled = recurringEditScope != RecurringEditScope.ThisEvent,
-            )
-            if (canChooseRecurrenceScope) {
-                EditorValueRow(
-                    title = stringResource(R.string.event_apply_to),
-                    value = recurringEditScope.label(),
-                    palette = palette,
-                    onClick = {
-                        clearEditorFocus()
-                        showApplyScopePicker = true
-                    },
-                )
-            }
             if (canChooseRecurrenceScope) {
                 Text(
                     stringResource(
@@ -2145,6 +2310,138 @@ internal fun EventEditorScreen(
             }
             if (submitted && !allDay && !endDate.atTime(endTime).isAfter(startDate.atTime(startTime))) {
                 Text(stringResource(R.string.event_error_end_before_start_time), color = palette.accent, fontFamily = mono, fontSize = 12.sp, modifier = Modifier.padding(top = 8.dp))
+            }
+            Spacer(modifier = Modifier.height(12.dp))
+            EventEditorGroupCard(palette) {
+                EventEditorTextRow(
+                    value = location,
+                    onValueChange = { location = it },
+                    placeholder = stringResource(R.string.event_location_placeholder),
+                    icon = Icons.Default.LocationOn,
+                    palette = palette,
+                    singleLine = true,
+                    showDivider = true,
+                )
+                EventEditorTextRow(
+                    value = description,
+                    onValueChange = { description = it },
+                    placeholder = stringResource(R.string.event_description_placeholder),
+                    icon = Icons.Default.Description,
+                    palette = palette,
+                    singleLine = true,
+                    showDivider = false,
+                )
+            }
+            Spacer(modifier = Modifier.height(12.dp))
+            EventEditorGroupCard(palette) {
+                EditorValueRow(
+                    title = stringResource(R.string.event_reminder),
+                    value = reminderMinutesSummary(reminderMinutesList),
+                    onClick = { clearEditorFocus(); showReminderPicker = true },
+                    leadingIcon = Icons.Default.Notifications,
+                    palette = palette,
+                    compact = true,
+                    showDivider = false,
+                )
+            }
+            Spacer(modifier = Modifier.height(12.dp))
+            EventEditorGroupCard(palette) {
+                EventEditorToggleRow(
+                    title = stringResource(R.string.event_pencil_in),
+                    icon = Icons.Default.Edit,
+                    checked = isGhost,
+                    palette = palette,
+                    showDivider = false,
+                    onCheckedChange = { checked ->
+                        clearEditorFocus()
+                        if (!isPro) onRequestPro() else isGhost = checked
+                    },
+                )
+            }
+            HorizontalDivider(color = palette.line.copy(alpha = 0.55f))
+            Spacer(modifier = Modifier.height(12.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                EventEditorAttachmentButton(
+                    stringResource(R.string.event_images), Icons.Default.Photo, palette, Modifier.weight(1f),
+                    proBadge = !isPro,
+                    enabled = imageUris.size < 5,
+                    onClick = {
+                        clearEditorFocus()
+                        if (!isPro) onRequestPro() else {
+                            imagePicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                        }
+                    },
+                )
+                EventEditorAttachmentButton(
+                    stringResource(R.string.event_add_pdf), Icons.Default.Description, palette, Modifier.weight(1f),
+                    proBadge = !isPro,
+                    enabled = fileAttachments.size < 5,
+                    onClick = {
+                        clearEditorFocus()
+                        if (!isPro) onRequestPro() else {
+                            filePicker.launch(arrayOf("application/pdf"))
+                        }
+                    },
+                )
+                if (hasMicrophoneHardware || !voiceNotePath.isNullOrBlank()) {
+                    EventEditorAttachmentButton(
+                        stringResource(R.string.event_voice_note), Icons.Default.Mic, palette, Modifier.weight(1f),
+                        proBadge = !isPro,
+                        onClick = { clearEditorFocus(); if (!isPro) onRequestPro() else showVoiceEditor = !showVoiceEditor },
+                    )
+                }
+            }
+            if (imageUris.isNotEmpty()) {
+                Spacer(modifier = Modifier.height(12.dp))
+                ImageAttachmentSection(
+                    imageUris = imageUris,
+                    palette = palette,
+                    isPro = isPro,
+                    onAddImage = {
+                        clearEditorFocus()
+                        if (!isPro) {
+                            onRequestPro()
+                            return@ImageAttachmentSection
+                        }
+                        if (imageUris.size < 5) {
+                            imagePicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                        }
+                    },
+                    onRemoveImage = { uri -> imageUris = imageUris.filterNot { it == uri } },
+                )
+            }
+            if (fileAttachments.isNotEmpty()) {
+                Spacer(modifier = Modifier.height(12.dp))
+                FileAttachmentSection(
+                    attachments = fileAttachments,
+                    palette = palette,
+                    isPro = isPro,
+                    onAddFile = {
+                        clearEditorFocus()
+                        if (!isPro) {
+                            onRequestPro()
+                            return@FileAttachmentSection
+                        }
+                        if (fileAttachments.size < 5) filePicker.launch(arrayOf("application/pdf"))
+                    },
+                    onOpen = onOpenFileAttachment,
+                    onRemove = { attachment ->
+                        fileAttachments = fileAttachments.filterNot { it.id == attachment.id }
+                        if (attachment.id !in initialFileAttachmentIds) onDiscardFileAttachment(attachment)
+                    },
+                )
+            }
+            if (showVoiceEditor || !voiceNotePath.isNullOrBlank()) {
+                Spacer(modifier = Modifier.height(12.dp))
+                VoiceNoteEditorSection(
+                    eventId = draftEventId,
+                    voiceNotePath = voiceNotePath,
+                    palette = palette,
+                    isPro = isPro,
+                    canRecordVoiceNote = hasMicrophoneHardware,
+                    onRequestPro = onRequestPro,
+                    onVoiceNoteChanged = { voiceNotePath = it },
+                )
             }
             if (event != null && onDelete != null) {
                 Text(
@@ -2708,6 +3005,8 @@ internal fun EditorValueRow(
     visible: Boolean = true,
     enabled: Boolean = true,
     leadingIcon: ImageVector? = null,
+    showDivider: Boolean = true,
+    compact: Boolean = false,
 ) {
     if (!visible) return
     val rowTextColor = if (enabled) palette.primaryText else palette.disabledText
@@ -2716,20 +3015,27 @@ internal fun EditorValueRow(
         modifier = Modifier
             .fillMaxWidth()
             .then(if (enabled) Modifier.clickable(onClick = onClick) else Modifier)
-            .drawBehind {
-                drawLine(palette.line.copy(alpha = 0.55f), Offset(0f, size.height), Offset(size.width, size.height), strokeWidth = 1.dp.toPx())
-            }
-            .padding(vertical = 16.dp),
+            .then(
+                if (showDivider) {
+                    Modifier.drawBehind {
+                        drawLine(palette.line.copy(alpha = 0.55f), Offset(0f, size.height), Offset(size.width, size.height), strokeWidth = 1.dp.toPx())
+                    }
+                } else {
+                    Modifier
+                },
+            )
+            .heightIn(min = 48.dp)
+            .padding(vertical = if (compact) 8.dp else 16.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         leadingIcon?.let {
             Icon(it, contentDescription = null, tint = valueTextColor, modifier = Modifier.padding(end = 12.dp).size(18.dp))
         }
-        Text(title, color = rowTextColor, fontFamily = mono, fontSize = 15.sp, modifier = Modifier.weight(1f))
+        Text(title, color = rowTextColor, fontFamily = if (compact) FontFamily.Default else mono, fontSize = 15.sp, modifier = Modifier.weight(1f))
         Text(
             value,
             color = valueTextColor,
-            fontFamily = mono,
+            fontFamily = if (compact) FontFamily.Default else mono,
             fontSize = 14.sp,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,

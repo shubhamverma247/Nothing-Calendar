@@ -568,6 +568,11 @@ internal fun CalendarEvent.detailDateLine(): String {
     return start.format(DateTimeFormatter.ofPattern("EEEE, d MMM yyyy", Locale.getDefault()))
 }
 
+internal fun CalendarEvent.detailDateBadge(): Pair<String, String> {
+    val start = Instant.ofEpochMilli(startTimeMs).atZone(ZoneId.systemDefault())
+    return start.dayOfMonth.toString() to start.format(DateTimeFormatter.ofPattern("MMM", Locale.getDefault()))
+}
+
 internal fun CalendarEvent.detailTimeLine(): String {
     val start = Instant.ofEpochMilli(startTimeMs).atZone(ZoneId.systemDefault())
     val end = Instant.ofEpochMilli(endTimeMs).atZone(ZoneId.systemDefault())

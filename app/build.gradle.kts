@@ -12,8 +12,8 @@ android {
         applicationId = "com.dotfield.dotcal"
         minSdk = 30
         targetSdk = 36
-        versionCode = 59
-        versionName = "1.15.2"
+        versionCode = 60
+        versionName = "1.16"
     }
 
     buildTypes {
