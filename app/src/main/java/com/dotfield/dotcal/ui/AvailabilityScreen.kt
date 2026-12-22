@@ -110,12 +110,14 @@ internal fun AvailabilityScreen(
     initialEndDate: LocalDate = initialDate.plusDays(2),
     weekStart: DayOfWeek,
     use24HourFormat: Boolean,
+    preferredStartHour: Int,
+    preferredEndHour: Int,
     state: AvailabilityUiState,
     onBack: () -> Unit,
     onRefresh: (FreeSlotRequest) -> Unit,
     onUseFreeSlot: (FreeSlot) -> Unit,
     findTimeTarget: CalendarEvent? = null,
-    onApplyTargetSlot: (FreeSlot) -> Unit = {},
+    onApplyTargetSlot: (FreeSlot, FreeSlotRequest) -> Unit = { _, _ -> },
     onCopy: (String) -> Unit,
     onShare: (String) -> Unit,
 ) {
@@ -126,7 +128,12 @@ internal fun AvailabilityScreen(
             AvailabilityPreset.NextThreeDays.takeIf { initialEndDate == initialDate.plusDays(2) },
         )
     }
-    var workingHours by remember { mutableStateOf(9f..21f) }
+    val preferredHours = remember(preferredStartHour, preferredEndHour) {
+        FindTimeForThisMatcher.preferredWorkingHours(preferredStartHour, preferredEndHour)
+    }
+    var workingHours by remember(preferredHours) {
+        mutableStateOf(preferredHours.first.hour.toFloat()..preferredHours.second.hour.toFloat())
+    }
     var minimumMinutes by remember(findTimeTarget?.id) {
         mutableStateOf(
             findTimeTarget?.let(FindTimeForThisMatcher::durationMinutes)?.toInt() ?: 30,
@@ -594,7 +601,7 @@ internal fun AvailabilityScreen(
             confirmButton = {
                 TextButton(onClick = {
                     pendingTargetSlot = null
-                    onApplyTargetSlot(slot)
+                    onApplyTargetSlot(slot, request)
                 }) {
                     Text(
                         stringResource(

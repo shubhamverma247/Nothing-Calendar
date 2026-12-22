@@ -51,6 +51,8 @@ import com.dotfield.dotcal.data.scheduling.DeadTimeFinder
 import com.dotfield.dotcal.data.scheduling.DeadTimeResult
 import com.dotfield.dotcal.data.scheduling.EventDragMath
 import com.dotfield.dotcal.data.scheduling.EventTimeRange
+import com.dotfield.dotcal.data.scheduling.FindTimeForThisMatcher
+import com.dotfield.dotcal.data.scheduling.FreeSlot
 import com.dotfield.dotcal.data.scheduling.FreeSlotEngine
 import com.dotfield.dotcal.data.scheduling.FreeSlotRequest
 import com.dotfield.dotcal.data.smartviews.SmartView
@@ -775,6 +777,143 @@ class DotCalRepository(
             rangeEndExclusive,
             providerRdates,
         ).map { event -> event.toPlanningBusyPeriod(planningZoneId, event.baseEventId() in ghostIds) }
+    }
+
+    suspend fun applyFindTimeForThis(
+        target: CalendarEvent,
+        slot: FreeSlot,
+        request: FreeSlotRequest,
+    ): Result<BulkEditResult> = withContext(Dispatchers.IO) {
+        try {
+            require(slot.end.isAfter(slot.start)) { "END MUST BE AFTER START" }
+            val current = requireNotNull(dao.getEvent(target.baseEventId())) { "ITEM NO LONGER EXISTS" }
+            require(
+                current.updatedAtMs == target.updatedAtMs && current.title == target.title,
+            ) { "ITEM CHANGED SINCE PREVIEW" }
+            require(sharedEventIds(setOf(current.id)).isEmpty()) { "SHARED ITEM CANNOT BE RESCHEDULED" }
+            requireFindTimeSlotAvailable(slot, request)
+
+            if (current.isTask == 1) {
+                require(current.isCompleted == 0) { "COMPLETED TASK CANNOT BE SCHEDULED" }
+                require(sharedEventIds(setOf(current.id)).isEmpty()) { "SHARED TASK CANNOT BE SCHEDULED" }
+                val insertedId = UUID.randomUUID().toString()
+                val undoToken = BulkEditUndoToken(insertedEventIds = listOf(insertedId))
+                var insertedEvent: CalendarEvent? = null
+                return@withContext runEveningTaskReviewMutation(
+                    undoToken = undoToken,
+                    mutate = {
+                        insertedEvent = requireNotNull(
+                            saveLocalEvent(
+                                existing = null,
+                                data = EventEditorData(
+                                    eventId = insertedId,
+                                    title = current.title,
+                                    description = "",
+                                    location = "",
+                                    date = slot.date,
+                                    endDate = slot.date,
+                                    startTime = slot.start,
+                                    endTime = slot.end,
+                                    isAllDay = false,
+                                    reminderMinutes = null,
+                                    rrule = null,
+                                    imageUris = "[]",
+                                    voiceNotePath = null,
+                                ),
+                            ),
+                        )
+                    },
+                    rollback = ::undoBulkEdit,
+                ).map { token ->
+                    BulkEditResult(
+                        changedCount = 1,
+                        undoToken = token.copy(appliedEvents = listOf(requireNotNull(insertedEvent))),
+                    )
+                }
+            }
+
+            require(FindTimeForThisMatcher.canMove(current)) { "EVENT CANNOT BE RESCHEDULED" }
+            require(sharedEventIds(setOf(current.id)).isEmpty()) { "SHARED EVENT CANNOT BE RESCHEDULED" }
+
+            val zoneId = ZoneId.systemDefault()
+            val startMs = slot.date.atTime(slot.start).atZone(zoneId).toInstant().toEpochMilli()
+            val endMs = slot.date.atTime(slot.end).atZone(zoneId).toInstant().toEpochMilli()
+            val deltaMs = startMs - current.startTimeMs
+            val previousReminders = dao.getRemindersForEvent(current.id)
+            val updated = current.copy(
+                startTimeMs = startMs,
+                endTimeMs = endMs,
+                timeZone = zoneId.id,
+                updatedAtMs = System.currentTimeMillis(),
+            )
+            val updatedReminders = previousReminders.map { reminder ->
+                reminder.copy(triggerAtMs = reminder.triggerAtMs + deltaMs, isDelivered = 0)
+            }
+            val undoToken = BulkEditUndoToken(
+                previousEvents = listOf(current),
+                previousReminders = previousReminders,
+                appliedEvents = listOf(updated),
+                appliedReminders = updatedReminders,
+            )
+            runEveningTaskReviewMutation(
+                undoToken = undoToken,
+                mutate = {
+                    check(
+                        dao.replaceEventsAndRemindersIfCurrent(
+                            expectedEvents = listOf(current),
+                            expectedReminders = previousReminders,
+                            replacementEvents = listOf(updated),
+                            replacementReminders = updatedReminders,
+                        ),
+                    ) { "EVENT CHANGED DURING APPLY" }
+                    previousReminders.forEach { reminderScheduler.cancelReminder(it.alarmRequestCode) }
+                    val appliedAtMs = System.currentTimeMillis()
+                    updatedReminders
+                        .filter { it.triggerAtMs > appliedAtMs }
+                        .forEach { reminder -> reminderScheduler.scheduleReminder(reminder, updated) }
+                    updateWidgets()
+                },
+                rollback = { undoRepairMyDay(it) },
+            ).map { token -> BulkEditResult(changedCount = 1, undoToken = token) }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            Result.failure(error)
+        }
+    }
+
+    private suspend fun requireFindTimeSlotAvailable(
+        slot: FreeSlot,
+        request: FreeSlotRequest,
+    ) {
+        require(!slot.date.isBefore(request.rangeStart) && !slot.date.isAfter(request.rangeEnd)) {
+            "SLOT OUTSIDE DATE RANGE"
+        }
+        require(!slot.start.isBefore(request.workingStart) && !slot.end.isAfter(request.workingEnd)) {
+            "SLOT OUTSIDE PREFERRED HOURS"
+        }
+        require(java.time.Duration.between(slot.start, slot.end).toMinutes() >= request.minimumSlotMinutes) {
+            "SLOT SHORTER THAN REQUESTED DURATION"
+        }
+        val remainsAvailable = computeAvailability(request)
+            .firstOrNull { day -> day.date == slot.date }
+            ?.freeSlots
+            ?.any { free -> !slot.start.isBefore(free.start) && !slot.end.isAfter(free.end) }
+            ?: false
+        require(remainsAvailable) { "SLOT NO LONGER AVAILABLE" }
+    }
+
+    suspend fun undoFindTimeForThis(token: BulkEditUndoToken): Boolean = withContext(Dispatchers.IO) {
+        when {
+            token.previousEvents.isNotEmpty() -> undoRepairMyDay(token)
+            token.appliedEvents.isNotEmpty() &&
+                token.appliedEvents.map(CalendarEvent::id) == token.insertedEventIds -> {
+                dao.deleteEventsIfCurrent(token.appliedEvents).also { deleted ->
+                    if (deleted) updateWidgets()
+                }
+            }
+            else -> false
+        }
     }
 
     fun observeAgendaEvents(rangeStart: LocalDate, rangeEnd: LocalDate): Flow<List<CalendarEvent>> {

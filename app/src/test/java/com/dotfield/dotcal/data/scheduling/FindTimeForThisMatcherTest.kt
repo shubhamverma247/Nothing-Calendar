@@ -142,6 +142,19 @@ class FindTimeForThisMatcherTest {
         assertEquals(false, FindTimeForThisMatcher.canMove(local.copy(source = "GOOGLE")))
         assertEquals(false, FindTimeForThisMatcher.canMove(local.copy(googleEventId = "42")))
         assertEquals(false, FindTimeForThisMatcher.canMove(local.apply { providerRdate = "20260713T120000Z" }))
+        assertEquals(false, FindTimeForThisMatcher.canMove(local, hasSharedMeetingDetails = true))
+    }
+
+    @Test
+    fun preferredWorkingHoursUseSettingsAndNormalizeInvalidBounds() {
+        assertEquals(
+            LocalTime.of(8, 0) to LocalTime.of(22, 0),
+            FindTimeForThisMatcher.preferredWorkingHours(8, 22),
+        )
+        assertEquals(
+            LocalTime.of(22, 0) to LocalTime.of(23, 0),
+            FindTimeForThisMatcher.preferredWorkingHours(22, 8),
+        )
     }
 
     private fun day(vararg slots: FreeSlot) = DayAvailability(

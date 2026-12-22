@@ -252,6 +252,7 @@ import com.dotfield.dotcal.data.shifts.ShiftPattern
 import com.dotfield.dotcal.data.shifts.ShiftType
 import com.dotfield.dotcal.data.shifts.SHIFT_PLAN_QR_EVENT_LIMIT
 import com.dotfield.dotcal.data.scheduling.FindTimeForThisMatcher
+import com.dotfield.dotcal.data.provider.hasMeaningfulMeetingDetails
 import com.dotfield.dotcal.data.tasks.RepairMyDayPreview
 import com.dotfield.dotcal.data.templates.EventTemplate
 import com.dotfield.dotcal.data.trash.DeletedSnapshot
@@ -2948,7 +2949,13 @@ fun DotCalApp(
                     },
                     onDuplicate = { openDuplicateEditor(event) },
                     onCopyToDate = { pendingCopyToDateEvent = event },
-                    onFindTime = if (FindTimeForThisMatcher.canMove(event)) {
+                    onFindTime = if (
+                        FindTimeForThisMatcher.canMove(
+                            event,
+                            hasSharedMeetingDetails = providerMeetingMetadata[event.baseEventId()]
+                                ?.hasMeaningfulMeetingDetails() == true,
+                        )
+                    ) {
                         { openFindTimeFor(event) }
                     } else {
                         null
@@ -3620,6 +3627,8 @@ fun DotCalApp(
                 initialEndDate = availabilityInitialEndDate,
                 weekStart = weekStartDay,
                 use24HourFormat = use24HourFormat,
+                preferredStartHour = freeTimeStartHour,
+                preferredEndHour = freeTimeEndHour,
                 state = availabilityState,
                 onBack = {
                     showAvailability = false
@@ -3628,30 +3637,12 @@ fun DotCalApp(
                 },
                 onRefresh = { request -> viewModel.refreshAvailability(request, use24HourFormat) },
                 findTimeTarget = findTimeTarget,
-                onApplyTargetSlot = { slot ->
+                onApplyTargetSlot = { slot, request ->
                     val target = findTimeTarget
                     if (target == null) {
                         Unit
-                    } else if (target.isTask == 1) {
-                        viewModel.createTimeBlock(target, slot) { result ->
-                            result.onSuccess {
-                                showAvailability = false
-                                findTimeTarget = null
-                                viewModel.clearAvailability()
-                                showDotCalToast(context, palette, R.string.find_time_block_created)
-                            }.onFailure {
-                                showDotCalToast(context, palette, R.string.find_time_block_failed)
-                            }
-                        }
-                    } else if (FindTimeForThisMatcher.canMove(target)) {
-                        val targetStart = slot.date.atTime(slot.start)
-                        val targetEnd = slot.date.atTime(slot.end)
-                        viewModel.rescheduleEvent(
-                            event = target,
-                            targetStart = targetStart,
-                            targetEnd = targetEnd,
-                            recurringEditScope = RecurringEditScope.WholeSeries,
-                        ) { result ->
+                    } else {
+                        viewModel.applyFindTimeForThis(target, slot, request) { result ->
                             result.onSuccess { summary ->
                                 showAvailability = false
                                 findTimeTarget = null
@@ -3662,18 +3653,40 @@ fun DotCalApp(
                                         snackbarHostState.currentSnackbarData?.dismiss()
                                     }
                                     val snackbarResult = snackbarHostState.showSnackbar(
-                                        message = resources.getString(R.string.find_time_moved),
+                                        message = resources.getString(
+                                            if (target.isTask == 1) {
+                                                R.string.find_time_block_created
+                                            } else {
+                                                R.string.find_time_moved
+                                            },
+                                        ),
                                         actionLabel = undoActionLabel,
                                     )
                                     dismissJob.cancel()
                                     if (snackbarResult == SnackbarResult.ActionPerformed) {
-                                        viewModel.undoBulkEdit(summary.undoToken) {
-                                            showDotCalToast(context, palette, R.string.toast_change_undone)
+                                        viewModel.undoFindTimeForThis(summary.undoToken) { undone ->
+                                            showDotCalToast(
+                                                context,
+                                                palette,
+                                                if (undone) {
+                                                    R.string.toast_change_undone
+                                                } else {
+                                                    R.string.find_time_move_failed
+                                                },
+                                            )
                                         }
                                     }
                                 }
                             }.onFailure {
-                                showDotCalToast(context, palette, R.string.find_time_move_failed)
+                                showDotCalToast(
+                                    context,
+                                    palette,
+                                    if (target.isTask == 1) {
+                                        R.string.find_time_block_failed
+                                    } else {
+                                        R.string.find_time_move_failed
+                                    },
+                                )
                             }
                         }
                     }

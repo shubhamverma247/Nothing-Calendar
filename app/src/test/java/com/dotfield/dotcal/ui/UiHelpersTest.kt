@@ -52,6 +52,22 @@ class UiHelpersTest {
     }
 
     @Test
+    fun eventDetailScheduleSummaryKeepsCompactHeaderHierarchy() {
+        val zone = ZoneId.systemDefault()
+        val start = LocalDate.of(2026, 12, 30).atTime(17, 0).atZone(zone).toInstant().toEpochMilli()
+        val event = allDayEvent(start, start + 60 * 60_000L, zone.id, "LOCAL").copy(isAllDay = 0)
+
+        val summary = event.detailScheduleSummary(
+            allDayLabel = "All day",
+            recurrenceLabel = "Repeats yearly",
+        )
+
+        assertEquals("Wednesday, 30 Dec 2026", summary.date)
+        assertEquals("17:00–18:00", summary.time)
+        assertEquals("Repeats yearly", summary.recurrence)
+    }
+
+    @Test
     fun longEventDateRangeKeepsExistingCapAndMultiDayClassification() {
         val zone = ZoneId.of("UTC")
         val startDate = LocalDate.of(2026, 1, 1)

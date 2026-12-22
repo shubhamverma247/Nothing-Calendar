@@ -5,6 +5,7 @@ import java.time.Duration
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalDateTime
+import java.time.LocalTime
 import java.time.ZoneId
 
 data class FindTimeSuggestion(
@@ -39,8 +40,9 @@ object FindTimeForThisMatcher {
         return today to end
     }
 
-    fun canMove(event: CalendarEvent): Boolean =
+    fun canMove(event: CalendarEvent, hasSharedMeetingDetails: Boolean = false): Boolean =
         event.isTask == 0 &&
+            !hasSharedMeetingDetails &&
             event.isAllDay == 0 &&
             event.source == "LOCAL" &&
             event.googleEventId == null &&
@@ -49,6 +51,12 @@ object FindTimeForThisMatcher {
             event.providerRdate.isNullOrBlank() &&
             event.providerOriginalGoogleEventId == null &&
             event.providerOriginalInstanceTimeMs == null
+
+    fun preferredWorkingHours(startHour: Int, endHour: Int): Pair<LocalTime, LocalTime> {
+        val start = startHour.coerceIn(0, 22)
+        val end = endHour.coerceIn(start + 1, 23)
+        return LocalTime.of(start, 0) to LocalTime.of(end, 0)
+    }
 
     fun find(
         days: List<DayAvailability>,

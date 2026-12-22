@@ -265,19 +265,19 @@ class DotCalViewModel(
         viewModelScope.launch { repository.addLocalEvent(title = title, date = date, startTime = startTime) }
     }
 
-    fun createTimeBlock(task: CalendarEvent, slot: FreeSlot, onDone: (Result<Unit>) -> Unit) {
+    fun applyFindTimeForThis(
+        target: CalendarEvent,
+        slot: FreeSlot,
+        request: FreeSlotRequest,
+        onDone: (Result<BulkEditResult>) -> Unit,
+    ) {
         viewModelScope.launch {
-            onDone(
-                runCatching {
-                    repository.addLocalEvent(
-                        title = task.title,
-                        date = slot.date,
-                        startTime = slot.start,
-                        endTime = slot.end,
-                    )
-                },
-            )
+            onDone(repository.applyFindTimeForThis(target, slot, request))
         }
+    }
+
+    fun undoFindTimeForThis(token: BulkEditUndoToken, onDone: (Boolean) -> Unit) {
+        viewModelScope.launch { onDone(repository.undoFindTimeForThis(token)) }
     }
 
     fun openEventDetail(event: CalendarEvent) {

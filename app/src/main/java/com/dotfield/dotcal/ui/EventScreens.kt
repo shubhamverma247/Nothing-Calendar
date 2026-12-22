@@ -370,36 +370,44 @@ internal fun EventDetailScreen(
                     Spacer(modifier = Modifier.height(12.dp))
                 }
                 item {
-                    val (day, month) = remember(event.startTimeMs) { event.detailDateBadge() }
-                    Row(
+                    val schedule = event.detailScheduleSummary(
+                        allDayLabel = stringResource(R.string.event_all_day),
+                        recurrenceLabel = event.recurrenceDetailLabel(),
+                    )
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(bottom = 14.dp),
-                        verticalAlignment = Alignment.CenterVertically,
+                            .padding(bottom = 14.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(palette.eventCardSurface)
+                            .border(1.dp, palette.eventCardBorder, RoundedCornerShape(8.dp))
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
-                        Column(
-                            modifier = Modifier
-                                .size(width = 42.dp, height = 48.dp)
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(palette.eventCardSurface)
-                                .border(1.dp, palette.eventCardBorder, RoundedCornerShape(8.dp)),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.Center,
-                        ) {
-                            Text(day, color = palette.primaryText, fontSize = 16.sp, lineHeight = 18.sp)
-                            Text(month, color = palette.secondaryText, fontSize = 10.sp, lineHeight = 12.sp)
-                        }
-                        Spacer(modifier = Modifier.width(20.dp))
-                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            if (event.isAllDay == 1) {
-                                Text(stringResource(R.string.event_all_day), color = palette.primaryText, fontSize = 14.sp)
-                            } else {
-                                Text(event.detailDateLine(), color = palette.primaryText, fontWeight = FontWeight.Medium, fontSize = 14.sp)
-                                Text(event.detailTimeLine(), color = palette.primaryText, fontWeight = FontWeight.Medium, fontSize = 14.sp)
-                            }
-                            event.recurrenceDetailLabel()?.let { label ->
-                                Text(label, color = palette.secondaryText, fontSize = 12.sp)
-                            }
+                        Text(
+                            schedule.date,
+                            color = palette.primaryText,
+                            fontSize = 12.sp,
+                            lineHeight = 16.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            schedule.time,
+                            color = palette.primaryText,
+                            fontWeight = FontWeight.Medium,
+                            fontSize = 15.sp,
+                            lineHeight = 19.sp,
+                        )
+                        schedule.recurrence?.let { label ->
+                            Text(
+                                label,
+                                color = palette.secondaryText,
+                                fontSize = 11.sp,
+                                lineHeight = 15.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
                         }
                     }
                 }

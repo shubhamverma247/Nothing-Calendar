@@ -9,6 +9,8 @@ import com.dotfield.dotcal.data.provider.ProviderMeetingMetadata
 import com.dotfield.dotcal.data.provider.encodeProviderMeetingMetadata
 import com.dotfield.dotcal.data.sidestore.EventSideStoreNamespaces
 import com.dotfield.dotcal.data.sidestore.SharedSideStore
+import com.dotfield.dotcal.data.scheduling.FreeSlot
+import com.dotfield.dotcal.data.scheduling.FreeSlotRequest
 import com.dotfield.dotcal.reminders.EventReminderScheduler
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -177,6 +179,195 @@ class DotCalRepositoryRepairMyDayTest {
 
         assertEquals(date.atTime(11, 0), preview.changes.single().proposedStart)
     }
+
+    @Test
+    fun findTimeCreatesUndoableTaskBlock() = runBlocking {
+        val task = task("find-time-task", LocalTime.of(8, 0), 30)
+        insert(task)
+
+        val result = repository.applyFindTimeForThis(
+            target = task,
+            slot = FreeSlot(date, LocalTime.of(14, 0), LocalTime.of(14, 30)),
+            request = findTimeRequest(),
+        ).getOrThrow()
+
+        val insertedId = result.undoToken.insertedEventIds.single()
+        val block = requireNotNull(dao.getEvent(insertedId))
+        assertEquals(0, block.isTask)
+        assertEquals(task.title, block.title)
+        assertEquals(date.atTime(14, 0), block.localStart())
+        assertTrue(repository.undoFindTimeForThis(result.undoToken))
+        assertEquals(null, dao.getEvent(insertedId))
+    }
+
+    @Test
+    fun findTimeRejectsStaleEventBeforeWrite() = runBlocking {
+        val event = task("find-time-event", LocalTime.of(8, 0), 30).copy(isTask = 0)
+        insert(event)
+        dao.upsertEvent(event.copy(title = "changed", updatedAtMs = event.updatedAtMs + 1))
+
+        val result = repository.applyFindTimeForThis(
+            target = event,
+            slot = FreeSlot(date, LocalTime.of(14, 0), LocalTime.of(14, 30)),
+            request = findTimeRequest(),
+        )
+
+        assertTrue(result.isFailure)
+        assertEquals(event.startTimeMs, dao.getEvent(event.id)?.startTimeMs)
+    }
+
+    @Test
+    fun findTimeTaskUndoDoesNotDeleteEditedBlock() = runBlocking {
+        val task = task("find-time-task-safe-undo", LocalTime.of(8, 0), 30)
+        insert(task)
+        val result = repository.applyFindTimeForThis(
+            target = task,
+            slot = FreeSlot(date, LocalTime.of(14, 0), LocalTime.of(14, 30)),
+            request = findTimeRequest(),
+        ).getOrThrow()
+        val insertedId = result.undoToken.insertedEventIds.single()
+        val block = requireNotNull(dao.getEvent(insertedId))
+        dao.upsertEvent(block.copy(title = "Edited block", updatedAtMs = block.updatedAtMs + 1))
+
+        assertFalse(repository.undoFindTimeForThis(result.undoToken))
+        assertEquals("Edited block", dao.getEvent(insertedId)?.title)
+    }
+
+    @Test
+    fun findTimeUsesPersistedItemTypeInsteadOfCallerSnapshot() = runBlocking {
+        val event = task("find-time-current-event", LocalTime.of(8, 0), 30).copy(isTask = 0)
+        insert(event)
+
+        val result = repository.applyFindTimeForThis(
+            target = event.copy(isTask = 1),
+            slot = FreeSlot(date, LocalTime.of(14, 0), LocalTime.of(14, 30)),
+            request = findTimeRequest(),
+        ).getOrThrow()
+
+        assertEquals(listOf(event.id), result.undoToken.previousEvents.map(CalendarEvent::id))
+        assertTrue(result.undoToken.insertedEventIds.isEmpty())
+    }
+
+    @Test
+    fun findTimeMovesEventAndReminderAndCanUndo() = runBlocking {
+        val event = task("find-time-move-event", LocalTime.of(8, 0), 30).copy(isTask = 0)
+        val reminder = reminder(event.id, event.startTimeMs - 15 * 60_000L)
+        insert(event)
+        dao.insertReminders(listOf(reminder))
+
+        val result = repository.applyFindTimeForThis(
+            target = event,
+            slot = FreeSlot(date, LocalTime.of(14, 0), LocalTime.of(14, 30)),
+            request = findTimeRequest(),
+        ).getOrThrow()
+
+        assertEquals(date.atTime(14, 0), dao.getEvent(event.id)?.localStart())
+        assertEquals(reminder.triggerAtMs + 6 * 60 * 60_000L, dao.getRemindersForEvent(event.id).single().triggerAtMs)
+        assertTrue(repository.undoFindTimeForThis(result.undoToken))
+        assertEquals(event.startTimeMs, dao.getEvent(event.id)?.startTimeMs)
+        assertEquals(reminder.triggerAtMs, dao.getRemindersForEvent(event.id).single().triggerAtMs)
+    }
+
+    @Test
+    fun findTimeRejectsProtectedEventsAtRepositoryBoundary() = runBlocking {
+        val local = task("find-time-protected", LocalTime.of(8, 0), 30).copy(isTask = 0)
+        val protectedEvents = listOf(
+            local.copy(id = "find-time-all-day", isAllDay = 1),
+            local.copy(id = "find-time-provider", source = "GOOGLE", googleEventId = "provider-id"),
+            local.copy(id = "find-time-recurring", rrule = "FREQ=WEEKLY"),
+        )
+        protectedEvents.forEach { event ->
+            insert(event)
+            assertTrue(
+                repository.applyFindTimeForThis(
+                    target = event,
+                    slot = FreeSlot(date, LocalTime.of(14, 0), LocalTime.of(14, 30)),
+                    request = findTimeRequest(),
+                ).isFailure,
+            )
+        }
+
+        val shared = local.copy(id = "find-time-shared")
+        insert(shared)
+        SharedSideStore(ApplicationProvider.getApplicationContext()).write(
+            EventSideStoreNamespaces.ProviderMeetingMetadata,
+            shared.id,
+            requireNotNull(
+                encodeProviderMeetingMetadata(
+                    ProviderMeetingMetadata(attendees = listOf(ProviderAttendee(email = "guest@example.com"))),
+                ),
+            ),
+        )
+        assertTrue(
+            repository.applyFindTimeForThis(
+                target = shared,
+                slot = FreeSlot(date, LocalTime.of(14, 0), LocalTime.of(14, 30)),
+                request = findTimeRequest(),
+            ).isFailure,
+        )
+    }
+
+    @Test
+    fun findTimeRejectsSlotThatBecameBusyAfterPreview() = runBlocking {
+        val task = task("find-time-stale-slot", LocalTime.of(8, 0), 30)
+        val newlyBusyEvent = task("find-time-new-conflict", LocalTime.of(14, 0), 30).copy(isTask = 0)
+        insert(task)
+        insert(newlyBusyEvent)
+
+        val result = repository.applyFindTimeForThis(
+            target = task,
+            slot = FreeSlot(date, LocalTime.of(14, 0), LocalTime.of(14, 30)),
+            request = findTimeRequest(),
+        )
+
+        assertTrue(result.isFailure)
+        assertEquals(task.startTimeMs, dao.getEvent(task.id)?.startTimeMs)
+    }
+
+    @Test
+    fun findTimeRejectsSlotOutsideConfirmedPreferredHours() = runBlocking {
+        val task = task("find-time-outside-hours", LocalTime.of(8, 0), 30)
+        insert(task)
+
+        val result = repository.applyFindTimeForThis(
+            target = task,
+            slot = FreeSlot(date, LocalTime.of(17, 0), LocalTime.of(17, 30)),
+            request = findTimeRequest(),
+        )
+
+        assertTrue(result.isFailure)
+    }
+
+    @Test
+    fun findTimeRejectsSharedTaskAtRepositoryBoundary() = runBlocking {
+        val task = task("find-time-shared-task", LocalTime.of(8, 0), 30)
+        insert(task)
+        SharedSideStore(ApplicationProvider.getApplicationContext()).write(
+            EventSideStoreNamespaces.ProviderMeetingMetadata,
+            task.id,
+            requireNotNull(
+                encodeProviderMeetingMetadata(
+                    ProviderMeetingMetadata(attendees = listOf(ProviderAttendee(email = "guest@example.com"))),
+                ),
+            ),
+        )
+
+        val result = repository.applyFindTimeForThis(
+            target = task,
+            slot = FreeSlot(date, LocalTime.of(14, 0), LocalTime.of(14, 30)),
+            request = findTimeRequest(),
+        )
+
+        assertTrue(result.isFailure)
+    }
+
+    private fun findTimeRequest() = FreeSlotRequest(
+        rangeStart = date,
+        rangeEnd = date,
+        workingStart = LocalTime.of(9, 0),
+        workingEnd = LocalTime.of(17, 0),
+        minimumSlotMinutes = 30,
+    )
 
     private suspend fun insert(event: CalendarEvent) {
         dao.insertAccountIfAbsent(account)

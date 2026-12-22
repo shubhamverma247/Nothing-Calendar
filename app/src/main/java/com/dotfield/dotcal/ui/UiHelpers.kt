@@ -573,10 +573,25 @@ internal fun CalendarEvent.detailDateBadge(): Pair<String, String> {
     return start.dayOfMonth.toString() to start.format(DateTimeFormatter.ofPattern("MMM", Locale.getDefault()))
 }
 
+internal data class EventDetailScheduleSummary(
+    val date: String,
+    val time: String,
+    val recurrence: String?,
+)
+
+internal fun CalendarEvent.detailScheduleSummary(
+    allDayLabel: String,
+    recurrenceLabel: String?,
+): EventDetailScheduleSummary = EventDetailScheduleSummary(
+    date = detailDateLine(),
+    time = if (isAllDay == 1) allDayLabel else detailTimeLine(),
+    recurrence = recurrenceLabel,
+)
+
 internal fun CalendarEvent.detailTimeLine(): String {
     val start = Instant.ofEpochMilli(startTimeMs).atZone(ZoneId.systemDefault())
     val end = Instant.ofEpochMilli(endTimeMs).atZone(ZoneId.systemDefault())
-    return "${start.toLocalTime().format(timeFormatter)} - ${end.toLocalTime().format(timeFormatter)}"
+    return "${start.toLocalTime().format(timeFormatter)}–${end.toLocalTime().format(timeFormatter)}"
 }
 
 /**
