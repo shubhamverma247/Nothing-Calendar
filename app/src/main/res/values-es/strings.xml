@@ -1499,4 +1499,8 @@
     <string name="linked_kits_move_body">Esto moverá %1$d elementos vinculados con el ancla. Revisa y confirma antes de aplicar.</string>
     <string name="linked_kits_move_confirm">Mover juntos</string>
     <string name="linked_kits_moved">Elementos vinculados movidos</string>
+    <string name="event_provider_save_failed">No se pudo guardar en este calendario. Revisa el acceso y elige un color disponible para el evento. Luego vuelve a intentarlo.</string>
+    <string name="event_provider_colors_unavailable">Los colores del calendario no están disponibles. Se conservará el color actual. Sincroniza el calendario y vuelve a abrir este selector.</string>
+    <string name="event_provider_colors_hint">Estos colores se sincronizan con tu calendario.</string>
+    <string name="event_provider_color_label">Color %1$s</string>
 </resources>

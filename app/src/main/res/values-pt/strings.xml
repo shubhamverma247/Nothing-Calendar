@@ -1350,4 +1350,8 @@
     <string name="linked_kits_move_body">Isto moverá %1$d itens vinculados com a âncora. Reveja e confirme antes de aplicar.</string>
     <string name="linked_kits_move_confirm">Mover juntos</string>
     <string name="linked_kits_moved">Itens vinculados movidos</string>
+    <string name="event_provider_save_failed">Não foi possível salvar neste calendário. Verifique o acesso e escolha uma cor disponível para o evento. Depois, tente novamente.</string>
+    <string name="event_provider_colors_unavailable">As cores do calendário estão indisponíveis. Sua cor atual será mantida. Sincronize o calendário e abra este seletor novamente.</string>
+    <string name="event_provider_colors_hint">Estas cores são sincronizadas com seu calendário.</string>
+    <string name="event_provider_color_label">Cor %1$s</string>
 </resources>

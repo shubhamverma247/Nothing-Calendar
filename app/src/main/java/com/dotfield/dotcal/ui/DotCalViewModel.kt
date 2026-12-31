@@ -493,6 +493,15 @@ class DotCalViewModel(
         }
     }
 
+    private val _eventSaveFailed = MutableStateFlow(false)
+    val eventSaveFailed: StateFlow<Boolean> = _eventSaveFailed
+
+    fun clearEventSaveFailure() { _eventSaveFailed.value = false }
+
+    suspend fun getProviderEventColors(accountId: String) = repository.getProviderEventColors(accountId)
+
+    suspend fun getBulkEventColors(eventIds: Set<String>) = repository.getBulkProviderColors(eventIds)
+
     fun saveEvent(
         existing: CalendarEvent?,
         data: EventEditorData,
@@ -500,11 +509,14 @@ class DotCalViewModel(
         onSaved: (String?) -> Unit = {},
     ) {
         viewModelScope.launch {
-            val savedEvent = repository.saveLocalEvent(
-                existing = existing,
-                data = data,
-                recurringEditScope = recurringEditScope,
-            )
+            val savedEvent = try {
+                repository.saveLocalEvent(existing, data, recurringEditScope)
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                _eventSaveFailed.value = true
+                return@launch
+            }
             if (existing == null) {
                 _lastSelectedEventAccountId.value = data.accountId
             }
@@ -591,10 +603,15 @@ class DotCalViewModel(
         viewModelScope.launch { onDone(runCatching { repository.bulkToggleGhost(eventIds) }) }
     }
 
-    fun undoBulkEdit(token: BulkEditUndoToken, onDone: () -> Unit = {}) {
+    fun undoBulkEdit(token: BulkEditUndoToken, onFailed: () -> Unit = {}, onDone: () -> Unit = {}) {
         viewModelScope.launch {
-            repository.undoBulkEdit(token)
-            onDone()
+            try {
+                if (repository.undoBulkEdit(token)) onDone() else onFailed()
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                onFailed()
+            }
         }
     }
 

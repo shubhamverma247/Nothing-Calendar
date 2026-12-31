@@ -1420,4 +1420,8 @@
     <string name="linked_kits_move_body">Вместе с якорем будут перемещены связанные элементы: %1$d. Проверьте и подтвердите изменения.</string>
     <string name="linked_kits_move_confirm">Переместить вместе</string>
     <string name="linked_kits_moved">Связанные элементы перемещены</string>
+    <string name="event_provider_save_failed">Не удалось сохранить в этом календаре. Проверьте доступ, выберите доступный цвет события и повторите попытку.</string>
+    <string name="event_provider_colors_unavailable">Цвета календаря недоступны. Текущий цвет будет сохранён. Синхронизируйте календарь и снова откройте выбор цвета.</string>
+    <string name="event_provider_colors_hint">Эти цвета синхронизируются с календарём.</string>
+    <string name="event_provider_color_label">Цвет %1$s</string>
 </resources>

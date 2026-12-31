@@ -38,6 +38,7 @@ import com.dotfield.dotcal.data.kits.LinkedEventKitPlanner
 import com.dotfield.dotcal.data.kits.LinkedKitItemDraft
 import com.dotfield.dotcal.data.kits.LinkedKitRole
 import com.dotfield.dotcal.data.provider.providerCalendarId
+import com.dotfield.dotcal.data.provider.shouldWriteProviderColor
 import com.dotfield.dotcal.data.provider.providerReminderAlarmRequestCode
 import com.dotfield.dotcal.data.provider.ContactsProviderDataSource.Companion.BIRTHDAY_BASE_YEAR
 import com.dotfield.dotcal.data.recurrence.RecurrenceRule
@@ -159,6 +160,7 @@ data class EventEditorData(
     val colorHex: String? = null,
     val isGhost: Boolean = false,
     val fileAttachments: List<EventFileAttachment> = emptyList(),
+    val colorEdited: Boolean? = null,
 )
 
 data class TaskEditorData(
@@ -175,6 +177,8 @@ data class BirthdayImportResult(
 )
 
 data class BulkEditUndoToken(
+    val providerColorUndos: Map<String, com.dotfield.dotcal.data.provider.ProviderColorUndo> = emptyMap(),
+    val localColorUndos: Map<String, Pair<String?, String?>> = emptyMap(),
     val previousEvents: List<CalendarEvent> = emptyList(),
     val previousReminders: List<EventReminder> = emptyList(),
     val appliedEvents: List<CalendarEvent> = emptyList(),
@@ -1329,6 +1333,19 @@ class DotCalRepository(
         }
     }
 
+    suspend fun getProviderEventColors(accountId: String): List<com.dotfield.dotcal.data.provider.ProviderEventColor> = withContext(Dispatchers.IO) {
+        providerCalendarId(accountId)?.let(calendarProviderDataSource::getEventColors).orEmpty()
+    }
+
+    suspend fun getBulkProviderColors(eventIds: Set<String>): List<com.dotfield.dotcal.data.provider.ProviderEventColor>? = withContext(Dispatchers.IO) {
+        val calendarIds = loadBulkEditableMasters(eventIds)
+            .filter { it.source != "BIRTHDAY" && it.source != "HOLIDAY" && dao.getAccount(it.accountId)?.isWritableDestination() == true }
+            .mapNotNull { providerCalendarId(it.accountId) }.distinct()
+        if (calendarIds.isEmpty()) return@withContext null
+        val palettes = calendarIds.map(calendarProviderDataSource::getEventColors)
+        palettes.first().filter { color -> palettes.all { palette -> palette.any { it.hex.equals(color.hex, true) } } }
+    }
+
     suspend fun saveLocalEvent(
         existing: CalendarEvent?,
         data: EventEditorData,
@@ -1414,7 +1431,7 @@ class DotCalRepository(
             ?.sorted()
             ?: data.reminderMinutes?.let { listOf(it) }
             ?: emptyList()
-        val event = syncProviderBackedEvent(existingMaster ?: existing, draftEvent, reminderMinutes)
+        val event = syncProviderBackedEvent(existingMaster ?: existing, draftEvent, reminderMinutes, data.colorEdited)
         if (event.id != eventId) {
             eventReadinessStore.move(eventId, event.id)
             dao.getRemindersForEvent(eventId).forEach { reminderScheduler.cancelReminder(it.alarmRequestCode) }
@@ -1514,6 +1531,7 @@ class DotCalRepository(
         previous: CalendarEvent?,
         event: CalendarEvent,
         reminderMinutes: List<Int> = emptyList(),
+        colorEdited: Boolean? = null,
     ): CalendarEvent {
         val targetCalendarId = providerCalendarId(event.accountId)
         if (targetCalendarId == null) {
@@ -1543,8 +1561,12 @@ class DotCalRepository(
                 ?.let { sideStore.read(EventSideStoreNamespaces.ProviderRdates, it) }
         }
         val providerEvent = withContext(Dispatchers.IO) {
-            calendarProviderDataSource.saveEvent(targetCalendarId, providerDraft, reminderMinutes)
-        } ?: return event
+            calendarProviderDataSource.saveEvent(targetCalendarId, providerDraft, reminderMinutes,
+                writeColor = shouldWriteProviderColor(
+                    providerDraft.googleEventId != null, colorEdited, event.colorHex, previous?.colorHex,
+                ),
+            )
+        } ?: throw IllegalStateException("Calendar provider could not save the event")
         if (previous?.googleEventId != null && previousCalendarId != targetCalendarId.toString()) {
             withContext(Dispatchers.IO) {
                 calendarProviderDataSource.deleteEvent(previous.googleEventId)
@@ -2029,16 +2051,46 @@ class DotCalRepository(
 
     suspend fun bulkChangeColor(eventIds: Set<String>, colorHex: String?): BulkEditResult = withContext(Dispatchers.IO) {
         val candidates = loadBulkEditableMasters(eventIds)
-        val editable = candidates.filterNot { it.source == "BIRTHDAY" || it.source == "HOLIDAY" }
-        val reminders = editable.flatMap { dao.getRemindersForEvent(it.id) }
+        val editable = candidates.filter {
+            it.source != "BIRTHDAY" && it.source != "HOLIDAY" && dao.getAccount(it.accountId)?.isWritableDestination() == true
+        }
         val now = System.currentTimeMillis()
-        val recolored = editable.map { it.copy(colorHex = colorHex, updatedAtMs = now) }
-        if (recolored.isNotEmpty()) dao.upsertEvents(recolored)
+        val localColorUndos = mutableMapOf<String, Pair<String?, String?>>()
+        val providerUndos = mutableMapOf<String, com.dotfield.dotcal.data.provider.ProviderColorUndo>()
+        val recolored = editable.mapNotNull { event ->
+            val draft = event.copy(colorHex = colorHex, updatedAtMs = now)
+            val calendarId = providerCalendarId(event.accountId)
+            if (calendarId == null) {
+                if (dao.updateColorIfCurrent(event.id, event.colorHex, colorHex, now) == 1) {
+                    localColorUndos[event.id] = event.colorHex to colorHex
+                    draft
+                } else null
+            } else {
+                val result = try {
+                    calendarProviderDataSource.changeEventColor(calendarId, draft)
+                } catch (_: com.dotfield.dotcal.data.provider.ProviderColorUnavailableException) {
+                    null
+                } catch (_: SecurityException) {
+                    null
+                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                    throw cancelled
+                } catch (failure: Exception) {
+                    android.util.Log.w("DotCalColors", "Provider color update failed", failure)
+                    null
+                }
+                result?.let { (saved, undo) ->
+                    providerUndos[event.id] = undo
+                    // Color-only changes must not replace event details or reminders.
+                    dao.updateColorIfCurrent(event.id, event.colorHex, saved.colorHex, now)
+                    event.copy(colorHex = saved.colorHex, syncVersion = 0, updatedAtMs = now)
+                }
+            }
+        }
         updateWidgets()
         BulkEditResult(
             changedCount = recolored.size,
-            skippedCount = candidates.size - editable.size,
-            undoToken = BulkEditUndoToken(previousEvents = editable, previousReminders = reminders),
+            skippedCount = candidates.size - recolored.size,
+            undoToken = BulkEditUndoToken(localColorUndos = localColorUndos, providerColorUndos = providerUndos),
         )
     }
 
@@ -2099,6 +2151,24 @@ class DotCalRepository(
     }
 
     suspend fun undoBulkEdit(token: BulkEditUndoToken) = withContext(Dispatchers.IO) {
+        var restoredAllColors = true
+        token.localColorUndos.forEach { (id, colors) ->
+            if (dao.updateColorIfCurrent(id, colors.second, colors.first, System.currentTimeMillis()) != 1) restoredAllColors = false
+        }
+        token.providerColorUndos.forEach { (localId, undo) ->
+            val current = dao.getEvent(localId)
+            if (current == null || current.googleEventId != undo.eventId.toString() || current.googleCalendarId != undo.calendarId.toString() ||
+                dao.getAccount(current.accountId)?.isWritableDestination() != true) {
+                restoredAllColors = false
+                return@forEach
+            }
+            val restored = calendarProviderDataSource.undoEventColor(undo)
+            if (restored == null) {
+                restoredAllColors = false
+                return@forEach
+            }
+            if (dao.updateColorIfCurrent(current.id, current.colorHex, restored.colorHex, System.currentTimeMillis()) != 1) restoredAllColors = false
+        }
         token.insertedEventIds.forEach { eventId ->
             dao.getRemindersForEvent(eventId).forEach { reminderScheduler.cancelReminder(it.alarmRequestCode) }
             dao.deleteRemindersForEvent(eventId)
@@ -2143,6 +2213,7 @@ class DotCalRepository(
         token.previousShiftGenerations.forEach(shiftPatternStore::saveGeneration)
         token.deletedSnapshotIds.forEach { recentlyDeletedStore.remove(it) }
         updateWidgets()
+        restoredAllColors
     }
 
     suspend fun undoRepairMyDay(token: BulkEditUndoToken): Boolean = withContext(Dispatchers.IO) {
@@ -3045,7 +3116,7 @@ class DotCalRepository(
     }
 
     private suspend fun saveDetachedOccurrence(existing: CalendarEvent, data: EventEditorData, zoneId: ZoneId): CalendarEvent? {
-        val master = excludeOccurrence(existing) ?: return null
+        val master = dao.getEvent(existing.baseEventId()) ?: return null
         val start = if (data.isAllDay) {
             data.date.atStartOfDay(zoneId).toInstant().toEpochMilli()
         } else {
@@ -3085,8 +3156,12 @@ class DotCalRepository(
             ?.sorted()
             ?: data.reminderMinutes?.let(::listOf)
             ?: emptyList()
-        val syncedDetachedEvent = syncProviderBackedEvent(null, detachedEvent, reminderMinutes)
-        dao.upsertEvent(syncedDetachedEvent)
+        val occurrenceStart = existing.occurrenceStartMs() ?: return null
+        val updatedMaster = master.copy(
+            exceptionDates = (master.exceptionStartTimes() + occurrenceStart).sorted().joinToString(prefix = "[", postfix = "]"),
+            updatedAtMs = now,
+        )
+        val (_, syncedDetachedEvent) = saveRecurringEdit(master, updatedMaster, detachedEvent, reminderMinutes, data.colorEdited)
         writeGhostFlag(syncedDetachedEvent.id, data.isGhost)
         replaceEventFileAttachments(syncedDetachedEvent.id, data.fileAttachments, previousEventId = detachedId)
         reminderMinutes.forEach { minutes ->
@@ -3135,8 +3210,6 @@ class DotCalRepository(
         if (splitDate <= master.startDate()) {
             return saveLocalEvent(master, data, RecurringEditScope.WholeSeries)
         }
-        val oldReminders = dao.getRemindersForEvent(master.id)
-        val oldReminderMinutes = oldReminders.map { it.minutesBefore }.distinct().sorted()
         val oldEvent = master.copy(
             rrule = truncateRRuleBefore(master.rrule, splitDate),
             exceptionDates = master.exceptionStartTimes()
@@ -3144,9 +3217,6 @@ class DotCalRepository(
                 .joinToString(prefix = "[", postfix = "]"),
             updatedAtMs = System.currentTimeMillis(),
         )
-        val syncedOldEvent = syncProviderBackedEvent(master, oldEvent, oldReminderMinutes)
-        dao.upsertEvent(syncedOldEvent)
-
         val start = if (data.isAllDay) {
             data.date.atStartOfDay(zoneId).toInstant().toEpochMilli()
         } else {
@@ -3186,8 +3256,7 @@ class DotCalRepository(
             ?.sorted()
             ?: data.reminderMinutes?.let(::listOf)
             ?: emptyList()
-        val syncedNewEvent = syncProviderBackedEvent(null, newEvent, reminderMinutes)
-        dao.upsertEvent(syncedNewEvent)
+        val (syncedOldEvent, syncedNewEvent) = saveRecurringEdit(master, oldEvent, newEvent, reminderMinutes, data.colorEdited)
         if (syncedOldEvent.isTask == 1) pruneTaskOccurrenceCompletions(sideStore, syncedOldEvent)
         if (syncedNewEvent.isTask == 1) pruneTaskOccurrenceCompletions(sideStore, syncedNewEvent)
         writeGhostFlag(syncedNewEvent.id, data.isGhost)
@@ -3204,6 +3273,52 @@ class DotCalRepository(
         }
         updateWidgets()
         return syncedNewEvent
+    }
+
+    private suspend fun saveRecurringEdit(
+        master: CalendarEvent,
+        updatedMaster: CalendarEvent,
+        replacement: CalendarEvent,
+        reminderMinutes: List<Int>,
+        colorEdited: Boolean?,
+    ): Pair<CalendarEvent, CalendarEvent> = withContext(Dispatchers.IO + kotlinx.coroutines.NonCancellable) {
+        require(master.id != replacement.id) { "Replacement must have its own identity" }
+        val originalCalendar = providerCalendarId(master.accountId)
+        val targetCalendar = providerCalendarId(replacement.accountId)
+        val result = if (originalCalendar != null && targetCalendar != null) {
+            val (providerMaster, providerReplacement) = calendarProviderDataSource.saveRecurringReplacement(
+                originalCalendar, master, updatedMaster, targetCalendar, replacement, reminderMinutes,
+                writeColor = shouldWriteProviderColor(
+                    originalCalendar == targetCalendar, colorEdited, replacement.colorHex, master.colorHex,
+                ),
+            )
+            // Only recurrence changed; keep authoritative remote title/time/details in the cache.
+            providerMaster.copy(
+                id = master.id, imageUris = master.imageUris, voiceNotePath = master.voiceNotePath,
+                createdAtMs = master.createdAtMs, updatedAtMs = updatedMaster.updatedAtMs,
+            ) to replacement.withProviderSyncResult(providerReplacement)
+        } else {
+            // Create first: a late insert failure must never remove the original occurrence.
+            val savedReplacement = syncProviderBackedEvent(null, replacement, reminderMinutes, colorEdited)
+            if (originalCalendar != null) {
+                // A local replacement must be durable before changing a provider master.
+                dao.upsertEvent(savedReplacement)
+                val savedMaster = try {
+                    calendarProviderDataSource.updateRecurringMaster(originalCalendar, master, updatedMaster).copy(
+                        id = master.id, imageUris = master.imageUris, voiceNotePath = master.voiceNotePath,
+                        createdAtMs = master.createdAtMs, updatedAtMs = updatedMaster.updatedAtMs,
+                    )
+                } catch (failure: Exception) {
+                    dao.deleteEvent(savedReplacement.id)
+                    throw failure
+                }
+                savedMaster to savedReplacement
+            } else updatedMaster to savedReplacement
+        }
+        // Room inserts a list in one transaction. Provider and Room cannot share a transaction.
+        dao.upsertEvents(listOf(result.first, result.second))
+        if (result.first.isTask == 1) pruneTaskOccurrenceCompletions(sideStore, result.first)
+        result
     }
 
     private suspend fun truncateSeriesBeforeOccurrence(event: CalendarEvent): CalendarEvent? {

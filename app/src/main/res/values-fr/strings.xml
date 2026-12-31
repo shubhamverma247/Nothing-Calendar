@@ -1350,4 +1350,8 @@
     <string name="linked_kits_move_body">Cela déplacera %1$d éléments liés avec l’ancrage. Vérifiez et confirmez avant d’appliquer.</string>
     <string name="linked_kits_move_confirm">Déplacer ensemble</string>
     <string name="linked_kits_moved">Éléments liés déplacés</string>
+    <string name="event_provider_save_failed">Impossible d’enregistrer dans ce calendrier. Vérifiez les autorisations et choisissez une couleur disponible, puis réessayez.</string>
+    <string name="event_provider_colors_unavailable">Les couleurs du calendrier sont indisponibles. Votre couleur actuelle sera conservée. Synchronisez le calendrier, puis rouvrez ce sélecteur.</string>
+    <string name="event_provider_colors_hint">Ces couleurs se synchronisent avec votre calendrier.</string>
+    <string name="event_provider_color_label">Couleur %1$s</string>
 </resources>

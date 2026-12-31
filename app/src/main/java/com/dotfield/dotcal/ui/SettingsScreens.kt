@@ -821,7 +821,7 @@ internal fun SettingsRoot(
             state = listState,
             contentPadding = PaddingValues(bottom = 150.dp),
             modifier = Modifier.fillMaxSize().padding(horizontal = 20.dp),
-            verticalArrangement = Arrangement.spacedBy(18.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             item {
                 SettingsNothingHero(
@@ -3446,7 +3446,7 @@ internal fun SettingsSectionTitle(title: String, palette: DotCalPalette) {
         color = palette.secondaryText,
         fontFamily = mono,
         fontSize = 14.sp,
-        modifier = Modifier.padding(top = 24.dp, bottom = 14.dp),
+        modifier = Modifier.padding(top = 8.dp, bottom = 8.dp),
     )
 }
 

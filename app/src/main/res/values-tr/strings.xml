@@ -1350,4 +1350,8 @@
     <string name="linked_kits_move_body">Bu işlem %1$d bağlı öğeyi ana öğeyle birlikte taşır. Uygulamadan önce inceleyip onaylayın.</string>
     <string name="linked_kits_move_confirm">Birlikte taşı</string>
     <string name="linked_kits_moved">Bağlı öğeler taşındı</string>
+    <string name="event_provider_save_failed">Bu takvime kaydedilemedi. Takvim erişimini kontrol edin, kullanılabilir bir etkinlik rengi seçin ve tekrar deneyin.</string>
+    <string name="event_provider_colors_unavailable">Takvim renkleri kullanılamıyor. Mevcut renginiz korunacak. Takviminizi senkronize edip bu seçiciyi yeniden açın.</string>
+    <string name="event_provider_colors_hint">Bu renkler takviminizle senkronize edilir.</string>
+    <string name="event_provider_color_label">Renk %1$s</string>
 </resources>

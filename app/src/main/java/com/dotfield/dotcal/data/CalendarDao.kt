@@ -9,6 +9,9 @@ import kotlinx.coroutines.flow.Flow
 
 @Dao
 interface CalendarDao : ReminderCenterStore {
+    @Query("UPDATE calendar_events SET colorHex = :newColor, syncVersion = 0, updatedAtMs = :now WHERE id = :eventId AND colorHex IS :expectedColor")
+    suspend fun updateColorIfCurrent(eventId: String, expectedColor: String?, newColor: String?, now: Long): Int
+
     @Query("SELECT * FROM calendar_accounts ORDER BY sortOrder ASC")
     fun observeAccounts(): Flow<List<CalendarAccount>>
 

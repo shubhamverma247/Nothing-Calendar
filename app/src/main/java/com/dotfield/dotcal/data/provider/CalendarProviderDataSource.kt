@@ -4,6 +4,7 @@ import com.dotfield.dotcal.NOTHING_RED_HEX
 import android.Manifest
 import android.content.ContentUris
 import android.content.ContentResolver
+import android.content.ContentProviderOperation
 import android.content.ContentValues
 import android.content.Context
 import android.content.pm.PackageManager
@@ -115,17 +116,100 @@ class CalendarProviderDataSource(private val context: Context) {
         }
     }
 
-    fun saveEvent(calendarId: Long, event: CalendarEvent, reminderMinutes: List<Int>): CalendarEvent? {
+    fun saveEvent(calendarId: Long, event: CalendarEvent, reminderMinutes: List<Int>, writeColor: Boolean = true): CalendarEvent? {
         if (!hasCalendarWritePermission()) return null
+        // Validate before any write; an unsupported color must not trigger insert fallback.
+        val colorValues = if (writeColor) eventColorValues(calendarId, event) else ContentValues()
         val existingProviderId = event.googleEventId?.toLongOrNull()
         val savedProviderId = if (existingProviderId == null) {
-            insertEvent(calendarId, event)
+            insertEvent(calendarId, event, colorValues)
         } else {
-            updateEvent(existingProviderId, calendarId, event).takeIf { it }?.let { existingProviderId }
-                ?: insertEvent(calendarId, event)
+            // A failed update is not proof that the event was deleted. Never duplicate it.
+            updateEvent(existingProviderId, calendarId, event, colorValues).takeIf { it }?.let { existingProviderId }
         } ?: return null
         replaceReminders(savedProviderId, reminderMinutes)
-        return getEvent(calendarId, savedProviderId.toString())
+        return readAcknowledgedEvent(calendarId, savedProviderId, event)
+    }
+
+    // The write has committed. Read-back is best effort, not evidence that insert failed.
+    private fun readAcknowledgedEvent(calendarId: Long, eventId: Long, draft: CalendarEvent): CalendarEvent =
+        try {
+            getEvent(calendarId, eventId.toString())
+        } catch (_: Exception) {
+            null
+        } ?: draft.copy(
+            id = providerEventRoomId(calendarId, eventId.toString()),
+            accountId = providerAccountId(calendarId), source = "GOOGLE",
+            googleEventId = eventId.toString(), googleCalendarId = calendarId.toString(), syncVersion = 0,
+        )
+
+    /** No sequential fallback: a rejected batch must not truncate the original series. */
+    fun saveRecurringReplacement(
+        calendarId: Long,
+        original: CalendarEvent,
+        updated: CalendarEvent,
+        replacementCalendarId: Long,
+        replacement: CalendarEvent,
+        reminderMinutes: List<Int>,
+        writeColor: Boolean,
+    ): Pair<CalendarEvent, CalendarEvent> {
+        check(hasCalendarWritePermission()) { "Calendar write permission required" }
+        val originalId = requireNotNull(original.googleEventId?.toLongOrNull())
+        val colors = if (!writeColor && calendarId == replacementCalendarId) {
+            val current = checkNotNull(readColorSnapshot(calendarId, originalId))
+            ContentValues().apply {
+                put(CalendarContract.Events.EVENT_COLOR_KEY, current.key)
+                if (current.key.isNullOrEmpty()) {
+                    current.color?.let { put(CalendarContract.Events.EVENT_COLOR, it) }
+                        ?: putNull(CalendarContract.Events.EVENT_COLOR)
+                }
+            }
+        } else eventColorValues(replacementCalendarId, replacement)
+        val minutes = reminderMinutes.normalizedProviderReminderMinutes()
+        val operations = arrayListOf(
+            ContentProviderOperation.newInsert(CalendarContract.Events.CONTENT_URI)
+                .withValues(eventValues(replacementCalendarId, replacement, true).apply {
+                    putAll(colors)
+                    put(CalendarContract.Events.HAS_ALARM, if (minutes.isEmpty()) 0 else 1)
+                }).build(),
+        )
+        minutes.forEach { minute ->
+            operations += ContentProviderOperation.newInsert(CalendarContract.Reminders.CONTENT_URI)
+                .withValueBackReference(CalendarContract.Reminders.EVENT_ID, 0)
+                .withValue(CalendarContract.Reminders.MINUTES, minute)
+                .withValue(CalendarContract.Reminders.METHOD, CalendarContract.Reminders.METHOD_ALERT).build()
+        }
+        operations += recurrenceUpdateOperation(calendarId, original, updated)
+        val results = contentResolver.applyBatch(CalendarContract.AUTHORITY, operations)
+        val replacementId = ContentUris.parseId(checkNotNull(results.first().uri))
+        return readAcknowledgedEvent(calendarId, originalId, updated) to
+            readAcknowledgedEvent(replacementCalendarId, replacementId, replacement)
+    }
+
+    fun updateRecurringMaster(calendarId: Long, original: CalendarEvent, updated: CalendarEvent): CalendarEvent {
+        check(hasCalendarWritePermission()) { "Calendar write permission required" }
+        contentResolver.applyBatch(CalendarContract.AUTHORITY, arrayListOf(recurrenceUpdateOperation(calendarId, original, updated)))
+        return readAcknowledgedEvent(calendarId, requireNotNull(original.googleEventId?.toLongOrNull()), updated)
+    }
+
+    private fun recurrenceUpdateOperation(calendarId: Long, original: CalendarEvent, updated: CalendarEvent): ContentProviderOperation {
+        // Only recurrence fields change on the original. Guard against a stale/moved/deleted master.
+        val predicates = mutableListOf("calendar_id = ?", "deleted = 0")
+        val args = mutableListOf(calendarId.toString())
+        fun guard(column: String, value: String?) {
+            if (value == null) predicates += "$column IS NULL"
+            else { predicates += "$column IS ?"; args += value }
+        }
+        guard(CalendarContract.Events.RRULE, original.rrule)
+        guard(CalendarContract.Events.EXDATE, providerExdateFromExceptionDates(original.exceptionDates, original.isAllDay, original.timeZone))
+        val recurrence = ContentValues().apply {
+            put(CalendarContract.Events.RRULE, updated.rrule)
+            put(CalendarContract.Events.EXDATE, providerExdateFromExceptionDates(updated.exceptionDates, updated.isAllDay, updated.timeZone))
+        }
+        guard(CalendarContract.Events.DTSTART, eventValues(calendarId, original, false).getAsString(CalendarContract.Events.DTSTART))
+        return ContentProviderOperation.newUpdate(ContentUris.withAppendedId(CalendarContract.Events.CONTENT_URI, requireNotNull(original.googleEventId?.toLongOrNull())))
+            .withValues(recurrence).withSelection(predicates.joinToString(" AND "), args.toTypedArray())
+            .withExpectedCount(1).build()
     }
 
     /**
@@ -166,17 +250,20 @@ class CalendarProviderDataSource(private val context: Context) {
         return runCatching { contentResolver.delete(eventUri, null, null) > 0 }.getOrDefault(false)
     }
 
-    private fun insertEvent(calendarId: Long, event: CalendarEvent): Long? {
+    private fun insertEvent(calendarId: Long, event: CalendarEvent, colorValues: ContentValues): Long? {
         val uri = runCatching {
-            contentResolver.insert(CalendarContract.Events.CONTENT_URI, eventValues(calendarId, event, includeCalendarId = true))
+            contentResolver.insert(CalendarContract.Events.CONTENT_URI, eventValues(calendarId, event, includeCalendarId = true).apply { putAll(colorValues) })
         }.getOrNull() ?: return null
         return ContentUris.parseId(uri).takeIf { it >= 0L }
     }
 
-    private fun updateEvent(providerEventId: Long, calendarId: Long, event: CalendarEvent): Boolean {
+    private fun updateEvent(providerEventId: Long, calendarId: Long, event: CalendarEvent, colorValues: ContentValues): Boolean {
         val eventUri = ContentUris.withAppendedId(CalendarContract.Events.CONTENT_URI, providerEventId)
         return runCatching {
-            contentResolver.update(eventUri, eventValues(calendarId, event, includeCalendarId = false), null, null) > 0
+            contentResolver.update(
+                eventUri, eventValues(calendarId, event, includeCalendarId = false).apply { putAll(colorValues) },
+                "${CalendarContract.Events.CALENDAR_ID} = ? AND ${CalendarContract.Events.DELETED} = 0", arrayOf(calendarId.toString()),
+            ) == 1
         }.getOrDefault(false)
     }
 
@@ -276,6 +363,100 @@ class CalendarProviderDataSource(private val context: Context) {
         }
     }
 
+    fun getEventColors(calendarId: Long): List<ProviderEventColor> {
+        check(hasCalendarReadPermission()) { "Calendar permission required" }
+        val account = contentResolver.query(
+            ContentUris.withAppendedId(CalendarContract.Calendars.CONTENT_URI, calendarId),
+            arrayOf(CalendarContract.Calendars.ACCOUNT_NAME, CalendarContract.Calendars.ACCOUNT_TYPE),
+            null, null, null,
+        )?.use { cursor ->
+            if (cursor.moveToFirst()) cursor.getString(0) to cursor.getString(1) else null
+        } ?: throw ProviderColorUnavailableException()
+        return contentResolver.query(
+            CalendarContract.Colors.CONTENT_URI,
+            arrayOf(CalendarContract.Colors.COLOR_KEY, CalendarContract.Colors.COLOR),
+            "${CalendarContract.Colors.ACCOUNT_NAME} = ? AND ${CalendarContract.Colors.ACCOUNT_TYPE} = ? AND ${CalendarContract.Colors.COLOR_TYPE} = ?",
+            arrayOf(account.first, account.second, CalendarContract.Colors.TYPE_EVENT.toString()),
+            CalendarContract.Colors.COLOR_KEY,
+        )?.use { cursor ->
+            buildList {
+                while (cursor.moveToNext()) {
+                    val key = cursor.getStringOrNull(0)
+                    val color = cursor.getIntOrNull(1)
+                    if (!key.isNullOrBlank() && color != null) add(ProviderEventColor(key, colorIntToHex(color)))
+                }
+            }
+        } ?: throw ProviderColorUnavailableException()
+    }
+
+    fun validateEventColor(calendarId: Long, event: CalendarEvent) {
+        check(hasCalendarWritePermission()) { "Calendar write permission required" }
+        eventColorValues(calendarId, event)
+    }
+
+    private fun eventColorValues(calendarId: Long, event: CalendarEvent): ContentValues {
+        val current = event.googleEventId?.toLongOrNull()?.let { readColorSnapshot(calendarId, it) }
+        val currentHex = current?.let { it.color?.let(::colorIntToHex) ?: getCalendarColor(calendarId) }
+            ?: if (event.googleEventId == null) getCalendarColor(calendarId) else null
+        // Unchanged colors and defaults do not require a palette query.
+        val colors = if (event.colorHex == null || event.colorHex.equals(currentHex, true)) emptyList()
+            else getEventColors(calendarId)
+        return when (val write = providerColorWrite(event.colorHex, currentHex, colors)) {
+            ProviderColorWrite.Keep -> ContentValues()
+            ProviderColorWrite.Default -> ContentValues().apply {
+                putNull(CalendarContract.Events.EVENT_COLOR_KEY)
+                putNull(CalendarContract.Events.EVENT_COLOR)
+            }
+            is ProviderColorWrite.Key -> ContentValues().apply { put(CalendarContract.Events.EVENT_COLOR_KEY, write.key) }
+            ProviderColorWrite.Unsupported -> throw ProviderColorUnavailableException()
+        }
+    }
+
+    private fun readColorSnapshot(calendarId: Long, eventId: Long): ProviderColorSnapshot? =
+        contentResolver.query(
+            ContentUris.withAppendedId(CalendarContract.Events.CONTENT_URI, eventId),
+            arrayOf(CalendarContract.Events.EVENT_COLOR_KEY, CalendarContract.Events.EVENT_COLOR),
+            "${CalendarContract.Events.CALENDAR_ID} = ? AND ${CalendarContract.Events.DELETED} = 0",
+            arrayOf(calendarId.toString()), null,
+        )?.use { cursor ->
+            if (cursor.moveToFirst()) ProviderColorSnapshot(cursor.getStringOrNull(0), cursor.getIntOrNull(1)) else null
+        }
+
+    fun changeEventColor(calendarId: Long, event: CalendarEvent): Pair<CalendarEvent, ProviderColorUndo>? {
+        if (!hasCalendarWritePermission()) return null
+        val eventId = event.googleEventId?.toLongOrNull() ?: return null
+        val before = readColorSnapshot(calendarId, eventId) ?: return null
+        val values = eventColorValues(calendarId, event)
+        if (values.size() == 0) return null
+        val (selection, args) = providerColorGuard(calendarId, before)
+        if (contentResolver.update(
+                ContentUris.withAppendedId(CalendarContract.Events.CONTENT_URI, eventId), values, selection, args.toTypedArray(),
+            ) != 1) return null
+        val after = readColorSnapshot(calendarId, eventId) ?: return null
+        // Another app may have changed the color after our write. Never offer Undo for its change.
+        if (!providerColorMatchesRequest(event.colorHex, values.getAsString(CalendarContract.Events.EVENT_COLOR_KEY), after)) return null
+        val updated = getEvent(calendarId, eventId.toString()) ?: return null
+        return updated to ProviderColorUndo(calendarId, eventId, before, after)
+    }
+
+    fun undoEventColor(undo: ProviderColorUndo): CalendarEvent? {
+        if (!hasCalendarWritePermission()) return null
+        val values = ContentValues().apply {
+            put(CalendarContract.Events.EVENT_COLOR_KEY, undo.before.key)
+            // Raw values only restore a pre-existing unkeyed color, never invent a palette color.
+            if (undo.before.key.isNullOrEmpty()) {
+                undo.before.color?.let { put(CalendarContract.Events.EVENT_COLOR, it) }
+                    ?: putNull(CalendarContract.Events.EVENT_COLOR)
+            }
+        }
+        val (selection, args) = providerColorGuard(undo.calendarId, undo.after)
+        val changed = contentResolver.update(
+            ContentUris.withAppendedId(CalendarContract.Events.CONTENT_URI, undo.eventId), values, selection,
+            args.toTypedArray(),
+        )
+        return if (changed == 1) getEvent(undo.calendarId, undo.eventId.toString()) else null
+    }
+
     private fun getCalendarColor(calendarId: Long): String {
         val cursor = runCatching {
             contentResolver.query(
@@ -320,8 +501,6 @@ class CalendarProviderDataSource(private val context: Context) {
                 putNull(CalendarContract.Events.DTEND)
                 put(CalendarContract.Events.DURATION, event.providerDuration())
             }
-            event.colorHex?.toProviderColor()?.let { put(CalendarContract.Events.EVENT_COLOR, it) }
-                ?: putNull(CalendarContract.Events.EVENT_COLOR)
             event.rrule?.takeUnless { it.isBlank() }?.let { put(CalendarContract.Events.RRULE, it) }
                 ?: putNull(CalendarContract.Events.RRULE)
             providerExdateFromExceptionDates(event.exceptionDates, event.isAllDay, event.timeZone)
@@ -404,7 +583,11 @@ class CalendarProviderDataSource(private val context: Context) {
             source = "GOOGLE",
             googleEventId = providerEventId,
             googleCalendarId = calendarId.toString(),
-            syncVersion = providerSyncVersion(reminderMinutes, meetingMetadataJson),
+            syncVersion = providerColorSyncVersion(
+                providerSyncVersion(reminderMinutes, meetingMetadataJson),
+                getLongOrNull(EVENT_COLOR_INDEX)?.let { colorIntToHex(it.toInt()) },
+                calendarColor,
+            ),
             isTask = 0,
             isCompleted = 0,
             completedAtMs = null,
@@ -622,11 +805,6 @@ private const val DEFAULT_PROVIDER_COLOR = NOTHING_RED_HEX
 private const val PROVIDER_UTC_TIMEZONE = "UTC"
 
 private fun colorIntToHex(color: Int): String = "#%06X".format(0xFFFFFF and color)
-
-private fun String.toProviderColor(): Int? {
-    val hex = removePrefix("#")
-    return hex.toLongOrNull(16)?.toInt()
-}
 
 internal fun CalendarEvent.providerDuration(): String {
     return if (isAllDay == 1) {

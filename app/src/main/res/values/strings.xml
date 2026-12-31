@@ -1599,4 +1599,8 @@
     <string name="linked_kits_move_body">This will move %1$d linked items with the anchor. Review and confirm before applying.</string>
     <string name="linked_kits_move_confirm">Move together</string>
     <string name="linked_kits_moved">Linked items moved</string>
+    <string name="event_provider_save_failed">Could not save to this calendar. Check calendar access and choose an available event color, then try again.</string>
+    <string name="event_provider_colors_unavailable">Calendar colors are unavailable. Your existing color will be kept. Try syncing your calendar and reopening this picker.</string>
+    <string name="event_provider_colors_hint">These colors sync with your calendar.</string>
+    <string name="event_provider_color_label">Color %1$s</string>
 </resources>

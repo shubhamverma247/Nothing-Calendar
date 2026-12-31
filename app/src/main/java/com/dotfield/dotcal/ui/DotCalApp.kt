@@ -1401,7 +1401,7 @@ fun DotCalApp(
             .onSuccess { summary ->
                 selectedAgendaEventIds = emptySet()
                 bulkEventSheet = null
-                val message = resources.getQuantityString(messageRes, count, count)
+                val message = resources.getQuantityString(messageRes, summary.changedCount, summary.changedCount)
                 val suffix = if (summary.skippedCount > 0) {
                     resources.getQuantityString(
                         R.plurals.bulk_skipped_suffix,
@@ -1422,7 +1422,7 @@ fun DotCalApp(
                     )
                     dismissJob.cancel()
                     if (snackbarResult == SnackbarResult.ActionPerformed) {
-                        viewModel.undoBulkEdit(summary.undoToken) {
+                        viewModel.undoBulkEdit(summary.undoToken, onFailed = { showDotCalToast(context, palette, bulkFailedMessage) }) {
                             showDotCalToast(context, palette, bulkUndoneMessage)
                         }
                     }
@@ -3247,6 +3247,23 @@ fun DotCalApp(
                     }
                 }
                 BulkEventSheet.Color -> {
+                    var availableColors by remember(selectedAgendaEventIds) {
+                        mutableStateOf<List<com.dotfield.dotcal.data.provider.ProviderEventColor>>(emptyList())
+                    }
+                    var colorsLoaded by remember(selectedAgendaEventIds) { mutableStateOf(false) }
+                    var providerPalette by remember(selectedAgendaEventIds) { mutableStateOf(true) }
+                    LaunchedEffect(selectedAgendaEventIds) {
+                        try {
+                            val loaded = viewModel.getBulkEventColors(selectedAgendaEventIds)
+                            providerPalette = loaded != null
+                            availableColors = loaded.orEmpty()
+                        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                            throw cancelled
+                        } catch (_: Exception) {
+                            availableColors = emptyList()
+                        }
+                        colorsLoaded = true
+                    }
                     ModalBottomSheet(
                         onDismissRequest = { bulkEventSheet = null },
                         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
@@ -3255,19 +3272,30 @@ fun DotCalApp(
                     ) {
                         CompactActionSheetContent(
                             title = stringResource(R.string.bulk_change_color_title),
-                            actions = AccentColor.freePresets.map { preset ->
+                            actions = (if (providerPalette) availableColors.map { color ->
+                                CompactActionItem(stringResource(R.string.event_provider_color_label, color.hex)) {
+                                    viewModel.bulkChangeColor(selectedAgendaEventIds, color.hex) { result ->
+                                        showBulkResult(R.plurals.events_recolored, selectedAgendaEventIds.size, result)
+                                    }
+                                }
+                            } else AccentColor.freePresets.map { preset ->
                                 CompactActionItem(preset.label) {
                                     viewModel.bulkChangeColor(selectedAgendaEventIds, preset.hex) { result ->
                                         showBulkResult(R.plurals.events_recolored, selectedAgendaEventIds.size, result)
                                     }
                                 }
-                            } + CompactActionItem(stringResource(R.string.bulk_use_calendar_color)) {
+                            }) + CompactActionItem(stringResource(R.string.bulk_use_calendar_color)) {
                                 viewModel.bulkChangeColor(selectedAgendaEventIds, null) { result ->
                                     showBulkResult(R.plurals.events_recolored, selectedAgendaEventIds.size, result)
                                 }
                             },
                             palette = palette,
                         )
+                        if (!colorsLoaded) {
+                            CircularProgressIndicator(modifier = Modifier.padding(20.dp), color = palette.accent)
+                        } else if (providerPalette && availableColors.isEmpty()) {
+                            Text(stringResource(R.string.event_provider_colors_unavailable), modifier = Modifier.padding(20.dp), color = palette.secondaryText)
+                        }
                     }
                 }
                 BulkEventSheet.MoveDate -> {
@@ -3466,6 +3494,9 @@ fun DotCalApp(
         ) {
             EventEditorScreen(
                 event = editingEvent,
+                loadProviderColors = viewModel::getProviderEventColors,
+                saveFailed = viewModel.eventSaveFailed.collectAsStateWithLifecycle().value,
+                onClearSaveFailure = viewModel::clearEventSaveFailure,
                 editorSessionKey = editorSessionKey,
                 selectedDate = addEditorDateOverride ?: selectedDate,
                 selectedTime = addStartTime,

@@ -1733,7 +1733,7 @@ private fun EventEditorDateRow(
     allDay: Boolean,
     use24HourFormat: Boolean,
     palette: DotCalPalette,
-    onClick: () -> Unit,
+    onClick: (timeOnly: Boolean) -> Unit,
 ) {
     Row(
         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
@@ -1748,9 +1748,9 @@ private fun EventEditorDateRow(
         val labels = if (allDay) listOf(date.format(dateFormatter)) else listOf(
             date.format(dateFormatter), time.format(if (use24HourFormat) timeFormatter else editorTimeFormatter),
         )
-        labels.forEach { label ->
+        labels.forEachIndexed { index, label ->
             Box(
-                modifier = Modifier.heightIn(min = 48.dp).clickable(onClick = onClick),
+                modifier = Modifier.heightIn(min = 48.dp).clickable { onClick(index == 1) },
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
@@ -1851,6 +1851,9 @@ private fun EventEditorTextRow(
 @Composable
 internal fun EventEditorScreen(
     event: CalendarEvent?,
+    loadProviderColors: suspend (String) -> List<com.dotfield.dotcal.data.provider.ProviderEventColor> = { emptyList() },
+    saveFailed: Boolean = false,
+    onClearSaveFailure: () -> Unit = {},
     editorSessionKey: String,
     selectedDate: LocalDate,
     selectedTime: LocalTime,
@@ -1925,6 +1928,7 @@ internal fun EventEditorScreen(
     var recurrenceRule by remember(editorStateKey) { mutableStateOf(event?.rrule ?: draft?.rrule ?: seed?.rrule ?: tpl?.rrule) }
     var isGhost by remember(editorStateKey) { mutableStateOf(event?.isGhost ?: draft?.isGhost ?: false) }
     var colorHex by remember(editorStateKey) { mutableStateOf(event?.colorHex ?: draft?.colorHex) }
+    var colorEdited by remember(editorStateKey) { mutableStateOf(false) }
     var imageUris by remember(editorStateKey) { mutableStateOf(parseJsonStringArray(event?.imageUris ?: "[]")) }
     var voiceNotePath by remember(editorStateKey) { mutableStateOf(event?.voiceNotePath) }
     var fileAttachments by remember(editorStateKey, initialFileAttachments) { mutableStateOf(initialFileAttachments) }
@@ -1948,6 +1952,7 @@ internal fun EventEditorScreen(
     var showCalendarPicker by remember { mutableStateOf(false) }
     var showEventColorPicker by remember { mutableStateOf(false) }
     var dateTimePicker by remember { mutableStateOf<DateTimeField?>(null) }
+    var timeOnlyPicker by remember { mutableStateOf(false) }
     var showReminderPicker by remember { mutableStateOf(false) }
     var showRepeatPicker by remember { mutableStateOf(false) }
     var showApplyScopePicker by remember { mutableStateOf(false) }
@@ -1961,6 +1966,13 @@ internal fun EventEditorScreen(
     val context = LocalContext.current
     val hasMicrophoneHardware = remember(context) {
         context.packageManager.hasSystemFeature(PackageManager.FEATURE_MICROPHONE)
+    }
+    LaunchedEffect(saveFailed) {
+        if (saveFailed) {
+            fileAttachmentSaveStarted = false
+            showDotCalToast(context, palette, R.string.event_provider_save_failed)
+            onClearSaveFailure()
+        }
     }
     val savedNoReminderToast = stringResource(R.string.event_saved_no_reminder)
     val templateSavedToast = stringResource(R.string.event_template_saved)
@@ -2055,6 +2067,7 @@ internal fun EventEditorScreen(
             imageUris = imageUris.toJsonStringArray(),
             voiceNotePath = voiceNotePath,
             colorHex = colorHex,
+            colorEdited = colorEdited,
             isGhost = isGhost,
             fileAttachments = fileAttachments,
         )
@@ -2234,8 +2247,9 @@ internal fun EventEditorScreen(
                             date = startDate, time = startTime, allDay = allDay,
                             use24HourFormat = use24HourFormat,
                             palette = palette,
-                            onClick = {
+                            onClick = { timeOnly ->
                                 clearEditorFocus()
+                                timeOnlyPicker = timeOnly
                                 dateTimePicker = DateTimeField.Start
                             },
                         )
@@ -2244,8 +2258,9 @@ internal fun EventEditorScreen(
                             date = endDate, time = endTime, allDay = allDay,
                             use24HourFormat = use24HourFormat,
                             palette = palette,
-                            onClick = {
+                            onClick = { timeOnly ->
                                 clearEditorFocus()
+                                timeOnlyPicker = timeOnly
                                 dateTimePicker = DateTimeField.End
                             },
                         )
@@ -2482,12 +2497,12 @@ internal fun EventEditorScreen(
         )
     }
     dateTimePicker?.let { field ->
-        DateTimeChoiceSheet(
+        EventDateTimeInputDialog(
             title = stringResource(if (field == DateTimeField.Start) R.string.event_from else R.string.event_to),
             selectedDate = if (field == DateTimeField.Start) startDate else endDate,
             selectedTime = if (field == DateTimeField.Start) startTime else endTime,
             minDate = if (field == DateTimeField.End) startDate else null,
-            includeTime = !allDay,
+            timeOnly = timeOnlyPicker && !allDay,
             palette = palette,
             onDismiss = { dateTimePicker = null },
             onSelected = { pickedDate, pickedTime ->
@@ -2576,13 +2591,24 @@ internal fun EventEditorScreen(
         )
     }
     if (showEventColorPicker) {
-        EventColorChoiceSheet(
+        if (com.dotfield.dotcal.data.provider.providerCalendarId(selectedAccountId) != null) {
+            ProviderEventColorSheet(
+                accountId = selectedAccountId,
+                selectedColorHex = colorHex,
+                calendarColorHex = writableAccounts.firstOrNull { it.id == selectedAccountId }?.color,
+                palette = palette,
+                loadColors = loadProviderColors,
+                onDismiss = { showEventColorPicker = false },
+                onSelected = { colorHex = it; colorEdited = true; showEventColorPicker = false },
+            )
+        } else EventColorChoiceSheet(
             selectedColorHex = colorHex,
             calendarColorHex = writableAccounts.firstOrNull { it.id == selectedAccountId }?.color,
             palette = palette,
             onDismiss = { showEventColorPicker = false },
             onSelected = {
                 colorHex = it
+                colorEdited = true
                 showEventColorPicker = false
             },
         )

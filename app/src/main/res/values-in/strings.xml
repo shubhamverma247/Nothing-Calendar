@@ -1350,4 +1350,8 @@
     <string name="linked_kits_move_body">Ini akan memindahkan %1$d item tertaut bersama jangkar. Tinjau dan konfirmasi sebelum menerapkan.</string>
     <string name="linked_kits_move_confirm">Pindahkan bersama</string>
     <string name="linked_kits_moved">Item tertaut dipindahkan</string>
+    <string name="event_provider_save_failed">Tidak dapat menyimpan ke kalender ini. Periksa akses kalender dan pilih warna acara yang tersedia, lalu coba lagi.</string>
+    <string name="event_provider_colors_unavailable">Warna kalender tidak tersedia. Warna saat ini akan dipertahankan. Sinkronkan kalender dan buka kembali pemilih ini.</string>
+    <string name="event_provider_colors_hint">Warna ini disinkronkan dengan kalender Anda.</string>
+    <string name="event_provider_color_label">Warna %1$s</string>
 </resources>

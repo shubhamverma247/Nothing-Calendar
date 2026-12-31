@@ -1350,4 +1350,8 @@
     <string name="linked_kits_move_body">Dadurch werden %1$d verknüpfte Elemente mit dem Anker verschoben. Vor dem Anwenden prüfen und bestätigen.</string>
     <string name="linked_kits_move_confirm">Gemeinsam verschieben</string>
     <string name="linked_kits_moved">Verknüpfte Elemente verschoben</string>
+    <string name="event_provider_save_failed">Speichern in diesem Kalender fehlgeschlagen. Prüfen Sie den Kalenderzugriff und wählen Sie eine verfügbare Terminfarbe. Versuchen Sie es dann erneut.</string>
+    <string name="event_provider_colors_unavailable">Kalenderfarben sind nicht verfügbar. Ihre bisherige Farbe bleibt erhalten. Synchronisieren Sie den Kalender und öffnen Sie diese Auswahl erneut.</string>
+    <string name="event_provider_colors_hint">Diese Farben werden mit Ihrem Kalender synchronisiert.</string>
+    <string name="event_provider_color_label">Farbe %1$s</string>
 </resources>

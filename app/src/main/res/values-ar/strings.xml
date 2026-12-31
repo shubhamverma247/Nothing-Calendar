@@ -1490,4 +1490,8 @@
     <string name="linked_kits_move_body">سيؤدي هذا إلى نقل %1$d من العناصر المرتبطة مع العنصر الأساسي. راجع وأكّد قبل التطبيق.</string>
     <string name="linked_kits_move_confirm">نقلها معًا</string>
     <string name="linked_kits_moved">تم نقل العناصر المرتبطة</string>
+    <string name="event_provider_save_failed">تعذر الحفظ في هذا التقويم. تحقق من صلاحية الوصول واختر لونًا متاحًا للحدث، ثم حاول مجددًا.</string>
+    <string name="event_provider_colors_unavailable">ألوان التقويم غير متاحة. سيُحتفظ باللون الحالي. جرّب مزامنة التقويم ثم افتح منتقي الألوان مجددًا.</string>
+    <string name="event_provider_colors_hint">تتم مزامنة هذه الألوان مع تقويمك.</string>
+    <string name="event_provider_color_label">اللون %1$s</string>
 </resources>
